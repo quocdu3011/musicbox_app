@@ -84,6 +84,12 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        // SSL pinning: khai báo trong gradle.properties (xem mobile/PINNING.md). Để trống = không ghim.
+        buildConfigField "String", "PIN_HOST", "\"${project.findProperty('musicboxPinHost') ?: ''}\""
+        buildConfigField "String", "PINS", "\"${project.findProperty('musicboxPins') ?: ''}\""
+    }
+    buildFeatures {
+        buildConfig true
     }
     signingConfigs {
         debug {
