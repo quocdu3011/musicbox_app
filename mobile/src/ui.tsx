@@ -1,7 +1,8 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   Modal,
   Pressable,
   RefreshControl,
@@ -202,6 +203,35 @@ export function useGet<T>(path: string | null) {
     }, [load]),
   );
   return { data, loading, error, reload: load };
+}
+
+// Số thông báo chưa đọc: poll định kỳ khi app đang hiện; màn hình thông báo gọi refreshUnread() sau khi đọc để huy hiệu đổi ngay.
+const unreadListeners = new Set<() => void>();
+export const refreshUnread = () => unreadListeners.forEach(fn => fn());
+
+export function useUnread(intervalMs = 60000) {
+  const [unread, setUnread] = useState(0);
+  const load = useCallback(async () => {
+    try {
+      setUnread((await get<{ unread: number }>('/notifications/unread-count')).unread);
+    } catch {
+      // mất mạng thì giữ số cũ
+    }
+  }, []);
+  useEffect(() => {
+    load();
+    unreadListeners.add(load);
+    const t = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        load();
+      }
+    }, intervalMs);
+    return () => {
+      clearInterval(t);
+      unreadListeners.delete(load);
+    };
+  }, [load, intervalMs]);
+  return unread;
 }
 
 /** Chạy một hành động async, hiển thị lỗi bằng Alert. */

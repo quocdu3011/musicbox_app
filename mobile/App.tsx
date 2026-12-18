@@ -13,6 +13,8 @@ import { BookingDetailScreen, BookingsScreen, PaymentsScreen } from './src/scree
 import { RoomBoardScreen, ShiftScreen, StayDetailScreen, WalkInScreen } from './src/screens/StaffScreens';
 import { AdminScreen, DashboardScreen } from './src/screens/ManagerScreens';
 import { ProfileScreen } from './src/screens/ProfileScreen';
+import { NotificationsScreen } from './src/screens/NotificationsScreen';
+import { useUnread } from './src/ui';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator();
@@ -21,9 +23,15 @@ const icon = (emoji: string) => () => <Text style={{ fontSize: 18 }}>{emoji}</Te
 const tabOpts = { headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff', tabBarActiveTintColor: colors.primary };
 
 function CustomerTabs() {
+  const unread = useUnread();
   return (
     <Tab.Navigator screenOptions={tabOpts}>
       <Tab.Screen name="MyBookings" component={BookingsScreen} options={{ title: 'Đơn của tôi', tabBarIcon: icon('📅') }} />
+      <Tab.Screen
+        name="Notifications"
+        component={NotificationsScreen}
+        options={{ title: 'Thông báo', tabBarIcon: icon('🔔'), tabBarBadge: unread > 0 ? unread : undefined }}
+      />
       <Tab.Screen name="Payments" component={PaymentsScreen} options={{ title: 'Giao dịch', tabBarIcon: icon('💳') }} />
       <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Tài khoản', tabBarIcon: icon('👤') }} />
     </Tab.Navigator>
