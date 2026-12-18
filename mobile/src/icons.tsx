@@ -13,6 +13,8 @@ import ClipboardList from 'lucide-react-native/icons/clipboard-list';
 import Clock from 'lucide-react-native/icons/clock';
 import CreditCard from 'lucide-react-native/icons/credit-card';
 import DoorOpen from 'lucide-react-native/icons/door-open';
+import Eye from 'lucide-react-native/icons/eye';
+import EyeOff from 'lucide-react-native/icons/eye-off';
 import Gift from 'lucide-react-native/icons/gift';
 import House from 'lucide-react-native/icons/house';
 import Info from 'lucide-react-native/icons/info';
@@ -50,7 +52,7 @@ export const ICONS = {
   armchair: Armchair, 'badge-percent': BadgePercent, banknote: Banknote, bell: Bell, calendar: Calendar,
   'calendar-days': CalendarDays, check: Check, 'chevron-right': ChevronRight, 'circle-alert': CircleAlert,
   'circle-check': CircleCheck, 'clipboard-list': ClipboardList, clock: Clock, 'credit-card': CreditCard,
-  'door-open': DoorOpen, gift: Gift, house: House, info: Info, dashboard: LayoutDashboard, 'log-out': LogOut,
+  'door-open': DoorOpen, eye: Eye, 'eye-off': EyeOff, gift: Gift, house: House, info: Info, dashboard: LayoutDashboard, 'log-out': LogOut,
   mic: Mic, minus: Minus, moon: Moon, music: Music, percent: Percent, plus: Plus, receipt: Receipt,
   'scroll-text': ScrollText, search: Search, settings: Settings, smartphone: Smartphone, sparkles: Sparkles,
   'spray-can': SprayCan, star: Star, sun: Sun, tag: Tag, 'trending-up': TrendingUp, 'triangle-alert': TriangleAlert,

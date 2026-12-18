@@ -266,40 +266,51 @@ export function IconButton({ icon, onPress, label, tone }: { icon: IconName; onP
 export function Field({ label, error, helper, style, onFocus, onBlur, ...props }: TextInputProps & { label: string; error?: string; helper?: string }) {
   const { c } = useTheme();
   const [focused, setFocused] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const isSecret = !!props.secureTextEntry; // ô mật khẩu có nút hiện/ẩn để nhập đúng trên điện thoại
   const borderColor = error ? c.danger : focused ? c.primaryText : c.border;
   return (
     <View style={{ marginBottom: space.md }}>
       <Text style={[typeScale.label, { color: c.muted, marginBottom: space.xs }]}>{label}</Text>
-      <TextInput
-        accessibilityLabel={props.accessibilityLabel ?? label}
-        placeholderTextColor={c.muted}
-        selectionColor={c.primaryText}
-        cursorColor={c.primaryText}
-        autoCapitalize="none"
-        {...props}
-        onFocus={e => {
-          setFocused(true);
-          onFocus?.(e);
-        }}
-        onBlur={e => {
-          setFocused(false);
-          onBlur?.(e);
-        }}
-        style={[
-          {
-            minHeight: TOUCH,
-            backgroundColor: c.raised,
-            borderWidth: 1.5,
-            borderColor,
-            borderRadius: radius.md,
-            paddingHorizontal: space.md,
-            paddingVertical: space.sm,
-            color: c.text,
-            fontSize: 15,
-          },
-          style,
-        ]}
-      />
+      <View>
+        <TextInput
+          accessibilityLabel={props.accessibilityLabel ?? label}
+          placeholderTextColor={c.muted}
+          selectionColor={c.primaryText}
+          cursorColor={c.primaryText}
+          autoCapitalize="none"
+          {...props}
+          secureTextEntry={isSecret && !revealed}
+          onFocus={e => {
+            setFocused(true);
+            onFocus?.(e);
+          }}
+          onBlur={e => {
+            setFocused(false);
+            onBlur?.(e);
+          }}
+          style={[
+            {
+              minHeight: TOUCH,
+              backgroundColor: c.raised,
+              borderWidth: 1.5,
+              borderColor,
+              borderRadius: radius.md,
+              paddingHorizontal: space.md,
+              paddingRight: isSecret ? TOUCH : space.md,
+              paddingVertical: space.sm,
+              color: c.text,
+              fontSize: 15,
+            },
+            style,
+          ]}
+        />
+        {isSecret ? (
+          <View style={{ position: 'absolute', right: 0, top: 0, bottom: 0, justifyContent: 'center' }}>
+            <IconButton icon={revealed ? 'eye-off' : 'eye'} label={revealed ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} onPress={() => setRevealed(v => !v)} />
+          </View>
+        ) : null}
+      </View>
       {error ? (
         <Text accessibilityLiveRegion="polite" style={[typeScale.caption, { color: c.danger, marginTop: space.xs }]}>{error}</Text>
       ) : helper ? (
