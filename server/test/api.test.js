@@ -6,6 +6,7 @@ import { createApp } from '../src/app.js';
 import { seed, DEMO } from '../src/seed.js';
 import { computeAmount } from '../src/pricing.js';
 import { sha256 } from '../src/auth.js';
+import { expireBookings } from '../src/services.js';
 
 let server, base, db;
 const tok = {};
@@ -411,4 +412,38 @@ test('bảng refresh_tokens: mỗi lần xoay vòng chỉ để lại đúng m�
     token = r.body.refresh_token;
     assert.equal(active(), 1);
   }
+});
+
+test('dọn đơn quá hạn: pending hết giữ chỗ bị hủy, confirmed no-show bị hủy và mất cọc', async () => {
+  const rooms = (await api('GET', '/rooms', { token: tok.customer })).body.rooms;
+  const mk = async (code, offsetMin, pay) => {
+    const room = rooms.find((r) => r.code === code);
+    const b = (await api('POST', '/bookings', {
+      token: tok.customer,
+      body: { room_id: room.id, start_at: inMinutes(offsetMin), end_at: inMinutes(offsetMin + 60), guests: 2 },
+    })).body.booking;
+    if (pay) await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
+    return b;
+  };
+  const stale = await mk('M01', 60 * 100, false); // chờ cọc
+  const fresh = await mk('M02', 60 * 100, false); // vừa tạo, còn trong thời gian giữ chỗ
+  const noShow = await mk('M03', 60 * 101, true); // đã cọc
+  const upcoming = await mk('V01', 60 * 100, true); // đã cọc, chưa tới giờ
+  const status = (id) => db.prepare('SELECT status FROM bookings WHERE id = ?').get(id).status;
+  db.prepare('UPDATE bookings SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 16 * 60000).toISOString(), stale.id);
+  db.prepare('UPDATE bookings SET start_at = ?, end_at = ? WHERE id = ?').run(
+    new Date(Date.now() - 31 * 60000).toISOString(), new Date(Date.now() + 29 * 60000).toISOString(), noShow.id,
+  );
+  const r = expireBookings(db);
+  assert.deepEqual(r, { expired: 1, noShow: 1 });
+  assert.equal(status(stale.id), 'cancelled');
+  assert.equal(status(noShow.id), 'cancelled');
+  assert.equal(status(fresh.id), 'pending');
+  assert.equal(status(upcoming.id), 'confirmed');
+  // no-show mất cọc: không có khoản hoàn nào, và quá hạn thì không trả cọc muộn được nữa
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM payments WHERE booking_id = ? AND kind = 'refund'").get(noShow.id).n, 0);
+  assert.equal((await api('POST', `/bookings/${stale.id}/pay-deposit`, { token: tok.customer, body: {} })).status, 409);
+  assert.equal((await api('POST', `/stays/check-in/${noShow.id}`, { token: tok.staff })).status, 409);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('booking.expire','booking.no_show')").get().n, 2);
+  assert.deepEqual(expireBookings(db), { expired: 0, noShow: 0 }); // chạy lại không đổi gì
 });

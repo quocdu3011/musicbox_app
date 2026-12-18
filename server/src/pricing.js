@@ -8,6 +8,7 @@ export const MIN_BILL_MINUTES = 60; // tối thiểu tính 1 giờ
 export const DEPOSIT_RATE = 0.3; // đặt cọc 30%
 export const CANCEL_FREE_HOURS = 2; // hủy trước 2 giờ thì hoàn cọc
 export const PENDING_HOLD_MINUTES = 15; // giữ chỗ chờ thanh toán cọc
+export const NO_SHOW_GRACE_MINUTES = 30; // quá giờ bắt đầu chừng này mà chưa check-in thì hủy, mất cọc
 export const MIN_BOOKING_MINUTES = 60;
 export const MAX_BOOKING_MINUTES = 8 * 60;
 

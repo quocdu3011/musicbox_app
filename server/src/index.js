@@ -2,6 +2,7 @@ import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { seed } from './seed.js';
 import { config } from './auth.js';
+import { expireBookings } from './services.js';
 
 const db = openDb();
 if (process.env.NODE_ENV !== 'production') seed(db);
@@ -13,6 +14,16 @@ if (process.env.NODE_ENV === 'production' && config.jwtSecret === 'dev-only-secr
 if (config.jwtSecret === 'dev-only-secret-change-me') {
   console.warn('CẢNH BÁO: đang dùng JWT_SECRET mặc định, chỉ dùng khi phát triển.');
 }
+
+const sweep = () => {
+  try {
+    expireBookings(db);
+  } catch (e) {
+    console.error('expireBookings', e);
+  }
+};
+sweep();
+setInterval(sweep, 60000).unref();
 
 const port = Number(process.env.PORT || 3000);
 createApp(db).listen(port, '0.0.0.0', () => console.log(`MusicBox API chạy tại http://localhost:${port}`));

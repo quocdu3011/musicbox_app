@@ -1,5 +1,7 @@
 import { uuid, nowIso, notFound } from './errors.js';
-import { PENDING_HOLD_MINUTES } from './pricing.js';
+import { PENDING_HOLD_MINUTES, NO_SHOW_GRACE_MINUTES } from './pricing.js';
+import { tx } from './db.js';
+import { audit } from './audit.js';
 
 export const BOOKING_SELECT = `
   SELECT b.*, r.code AS room_code, rt.name AS room_type, rt.price_per_hour,
@@ -68,4 +70,28 @@ export function depositHeld(db, bookingId) {
 
 export function canSee(user, booking) {
   return user.role !== 'customer' || booking.user_id === user.id;
+}
+
+/**
+ * Dọn đơn quá hạn: đơn chờ cọc quá PENDING_HOLD_MINUTES bị hủy; đơn đã cọc nhưng khách không đến
+ * sau NO_SHOW_GRACE_MINUTES kể từ giờ bắt đầu cũng bị hủy và không hoàn cọc.
+ */
+export function expireBookings(db, now = Date.now()) {
+  const pendingCutoff = new Date(now - PENDING_HOLD_MINUTES * 60000).toISOString();
+  const noShowCutoff = new Date(now - NO_SHOW_GRACE_MINUTES * 60000).toISOString();
+  return tx(db, () => {
+    const cancel = db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ? AND status = ?");
+    const sweep = (sql, cutoff, from, action) => {
+      const ids = db.prepare(sql).all(cutoff).map((r) => r.id);
+      for (const id of ids) {
+        cancel.run(id, from);
+        audit(db, null, action, 'booking', id);
+      }
+      return ids.length;
+    };
+    return {
+      expired: sweep("SELECT id FROM bookings WHERE status = 'pending' AND created_at <= ?", pendingCutoff, 'pending', 'booking.expire'),
+      noShow: sweep("SELECT id FROM bookings WHERE status = 'confirmed' AND start_at <= ?", noShowCutoff, 'confirmed', 'booking.no_show'),
+    };
+  });
 }
