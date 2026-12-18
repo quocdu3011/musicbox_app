@@ -115,3 +115,17 @@ export function isValidHolidayDate(s: string): boolean {
   const t = new Date(Date.UTC(y, mo - 1, d));
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
 }
+
+/** Ngày đầy đủ 'YYYY-MM-DD' và có thật. */
+export function isValidDate(s: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(s.trim()) && isValidHolidayDate(s);
+}
+
+export const EXPENSE_LABEL: Record<string, string> = {
+  rent: 'Thuê mặt bằng',
+  salary: 'Lương',
+  utilities: 'Điện nước',
+  supplies: 'Vật tư',
+  maintenance: 'Bảo trì',
+  other: 'Khác',
+};

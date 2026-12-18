@@ -104,6 +104,7 @@ export interface MenuItem {
   name: string;
   category: 'drink' | 'food' | 'other';
   price: number;
+  cost: number;
   stock: number | null;
   active: boolean;
 }

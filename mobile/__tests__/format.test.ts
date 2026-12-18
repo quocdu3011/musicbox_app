@@ -39,3 +39,18 @@ describe('isValidHolidayDate', () => {
   test.each(['09-02', '02-29', '2027-02-06', '12-31'])('%s hợp lệ', d => expect(isValidHolidayDate(d)).toBe(true));
   test.each(['02-30', '13-01', '2027-02-29', '2026-9-2', '', 'abc', '09/02', '00-10'])('%s không hợp lệ', d => expect(isValidHolidayDate(d)).toBe(false));
 });
+
+import { EXPENSE_LABEL, isValidDate } from '../src/format';
+
+describe('isValidDate / EXPENSE_LABEL', () => {
+  test('chỉ nhận ngày đầy đủ có thật', () => {
+    expect(isValidDate('2026-03-10')).toBe(true);
+    expect(isValidDate('2024-02-29')).toBe(true);
+    expect(isValidDate('2026-02-29')).toBe(false);
+    expect(isValidDate('03-10')).toBe(false);
+    expect(isValidDate('2026-3-10')).toBe(false);
+  });
+  test('đủ nhãn cho các nhóm chi phí của server', () => {
+    expect(Object.keys(EXPENSE_LABEL).sort()).toEqual(['maintenance', 'other', 'rent', 'salary', 'supplies', 'utilities']);
+  });
+});

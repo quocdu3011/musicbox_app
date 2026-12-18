@@ -4,7 +4,7 @@ import type { AuditLog, MenuItem, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
-import { ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isValidHolidayDate, isoDateVn, money, vnToIso } from '../format';
+import { EXPENSE_LABEL, ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isValidDate, isValidHolidayDate, isoDateVn, money, vnToIso } from '../format';
 import { colors } from '../theme';
 
 interface Summary {
@@ -15,7 +15,8 @@ interface Summary {
   rooms: { status: string; n: number }[];
 }
 interface RevenueRow { period: string; gross: number; refunds: number; net: number }
-interface RoomRow { room_code: string; room_type: string; stays: number; billed: number }
+interface RoomRow { room_code: string; room_type: string; stays: number; billed: number; items_total: number; room_total: number }
+interface ProfitReport { totals: { revenue: number; expenses: number; cogs: number; profit: number } }
 interface StaffRow { user_id: string; full_name: string; transactions: number; net: number }
 interface Occupancy { used_hours: number; capacity_hours: number; occupancy_rate: number; days: number }
 
@@ -36,7 +37,8 @@ export function DashboardScreen() {
   const rooms = useGet<{ rows: RoomRow[] }>(`/reports/by-room?from=${from}&to=${to}`);
   const staff = useGet<{ rows: StaffRow[] }>(`/reports/by-staff?from=${from}&to=${to}`);
   const occ = useGet<Occupancy>(`/reports/occupancy?from=${from}&to=${to}`);
-  const reload = () => { sum.reload(); rev.reload(); rooms.reload(); staff.reload(); occ.reload(); };
+  const profit = useGet<ProfitReport>(`/reports/profit?from=${from}&to=${to}`);
+  const reload = () => { sum.reload(); rev.reload(); rooms.reload(); staff.reload(); occ.reload(); profit.reload(); };
   const maxRev = Math.max(0, ...(rev.data?.rows.map(r => r.net) ?? [0]));
   const maxRoom = Math.max(0, ...(rooms.data?.rows.map(r => r.billed) ?? [0]));
   const err = sum.error || rev.error;
@@ -80,7 +82,21 @@ export function DashboardScreen() {
         {rev.data ? <KV k="Tổng" v={money(rev.data.total_net)} bold /> : null}
       </Card>
 
-      <H>Theo phòng (tiền giờ hát)</H>
+      <H>Lãi / lỗ 7 ngày</H>
+      <Card>
+        {profit.data ? (
+          <>
+            <KV k="Doanh thu thực thu" v={money(profit.data.totals.revenue)} />
+            <KV k="Chi phí vận hành" v={`− ${money(profit.data.totals.expenses)}`} />
+            <KV k="Giá vốn đồ ăn / uống" v={`− ${money(profit.data.totals.cogs)}`} />
+            <KV k={profit.data.totals.profit >= 0 ? 'Lãi' : 'Lỗ'} v={money(Math.abs(profit.data.totals.profit))} bold />
+          </>
+        ) : (
+          <Empty text="Đang tải…" />
+        )}
+      </Card>
+
+      <H>Theo phòng (tiền giờ + đồ ăn/uống)</H>
       <Card>
         {rooms.data?.rows.map(r => (
           <View key={r.room_code} style={{ marginBottom: 8 }}>
@@ -88,6 +104,7 @@ export function DashboardScreen() {
               <T>{r.room_code} · {r.room_type} ({r.stays} lượt)</T>
               <T bold>{money(r.billed)}</T>
             </Row>
+            <T muted size={12}>Giờ hát {money(r.room_total)} · Đồ ăn/uống {money(r.items_total)}</T>
             <Bar value={r.billed} max={maxRoom} color={colors.accent} />
           </View>
         ))}
@@ -101,7 +118,7 @@ export function DashboardScreen() {
   );
 }
 
-type Tab = 'users' | 'rooms' | 'menu' | 'shifts' | 'prices' | 'audit';
+type Tab = 'users' | 'rooms' | 'menu' | 'expenses' | 'shifts' | 'prices' | 'audit';
 
 export function AdminScreen() {
   const [tab, setTab] = useState<Tab>('users');
@@ -111,6 +128,7 @@ export function AdminScreen() {
         <Chip label="Nhân sự" active={tab === 'users'} onPress={() => setTab('users')} />
         <Chip label="Phòng" active={tab === 'rooms'} onPress={() => setTab('rooms')} />
         <Chip label="Thực đơn" active={tab === 'menu'} onPress={() => setTab('menu')} />
+        <Chip label="Chi phí" active={tab === 'expenses'} onPress={() => setTab('expenses')} />
         <Chip label="Xếp ca" active={tab === 'shifts'} onPress={() => setTab('shifts')} />
         <Chip label="Giá phòng" active={tab === 'prices'} onPress={() => setTab('prices')} />
         <Chip label="Nhật ký" active={tab === 'audit'} onPress={() => setTab('audit')} />
@@ -118,6 +136,7 @@ export function AdminScreen() {
       {tab === 'users' ? <UsersTab /> : null}
       {tab === 'rooms' ? <RoomsTab /> : null}
       {tab === 'menu' ? <MenuTab /> : null}
+      {tab === 'expenses' ? <ExpensesTab /> : null}
       {tab === 'shifts' ? <ShiftsTab /> : null}
       {tab === 'prices' ? <PricesTab /> : null}
       {tab === 'audit' ? <AuditTab /> : null}
@@ -270,22 +289,78 @@ function ShiftsTab() {
   );
 }
 
+function ExpensesTab() {
+  const { busy, run } = useAction();
+  const from = isoDateVn(-29);
+  const to = isoDateVn(0);
+  const { data, error, reload } = useGet<{ expenses: { id: string; spent_on: string; category: string; amount: number; note: string | null }[]; total: number }>(`/expenses?from=${from}&to=${to}`);
+  const [date, setDate] = useState(to);
+  const [cat, setCat] = useState('rent');
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const amountNum = Number(amount);
+  return (
+    <>
+      <H>Ghi khoản chi</H>
+      <Card>
+        <Field label="Ngày chi (YYYY-MM-DD)" value={date} onChangeText={setDate} keyboardType="numbers-and-punctuation" maxLength={10} />
+        <Row style={{ flexWrap: 'wrap', marginBottom: 8 }}>
+          {Object.entries(EXPENSE_LABEL).map(([k, label]) => (
+            <Chip key={k} label={label} active={cat === k} onPress={() => setCat(k)} />
+          ))}
+        </Row>
+        <Field label="Số tiền (VND)" value={amount} onChangeText={setAmount} keyboardType="number-pad" />
+        <Field label="Ghi chú (tùy chọn)" value={note} onChangeText={setNote} autoCapitalize="sentences" maxLength={200} />
+        <Button
+          title="Lưu khoản chi"
+          loading={busy}
+          disabled={!isValidDate(date) || !Number.isInteger(amountNum) || amountNum < 1}
+          onPress={() =>
+            run(async () => {
+              await post('/expenses', { spent_on: date.trim(), category: cat, amount: amountNum, note: note.trim() || undefined });
+              setAmount(''); setNote('');
+              await reload();
+            }, 'Đã ghi khoản chi.')
+          }
+        />
+      </Card>
+      <H>30 ngày gần nhất: {money(data?.total ?? 0)}</H>
+      {error ? <ErrorBox message={error} onRetry={reload} /> : null}
+      {data?.expenses.length === 0 ? <Empty text="Chưa có khoản chi" /> : null}
+      {data?.expenses.map(e => (
+        <Card key={e.id}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <View style={{ flex: 1 }}>
+              <T bold>{EXPENSE_LABEL[e.category] ?? e.category} · {money(e.amount)}</T>
+              <T muted size={12}>{e.spent_on}{e.note ? ` · ${e.note}` : ''}</T>
+            </View>
+            <Button title="Hủy" variant="ghost" onPress={() => confirm('Hủy khoản chi?', `${money(e.amount)} ngày ${e.spent_on}`, () => run(async () => { await del(`/expenses/${e.id}`); await reload(); }), true)} />
+          </Row>
+        </Card>
+      ))}
+    </>
+  );
+}
+
 function MenuTab() {
   const { busy, run } = useAction();
   const { data, error, reload } = useGet<{ items: MenuItem[] }>('/menu');
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
+  const [cost, setCost] = useState('');
   const [stock, setStock] = useState('');
   const priceNum = Number(price);
+  const costNum = cost.trim() === '' ? 0 : Number(cost);
   const stockNum = stock.trim() === '' ? null : Number(stock);
   const valid =
-    name.trim().length > 0 && Number.isInteger(priceNum) && priceNum >= 0 && price !== '' && (stockNum === null || (Number.isInteger(stockNum) && stockNum >= 0));
+    name.trim().length > 0 && Number.isInteger(priceNum) && priceNum >= 0 && price !== '' && Number.isInteger(costNum) && costNum >= 0 && (stockNum === null || (Number.isInteger(stockNum) && stockNum >= 0));
   return (
     <>
       <H>Thêm món</H>
       <Card>
         <Field label="Tên món" value={name} onChangeText={setName} autoCapitalize="sentences" maxLength={80} />
-        <Field label="Giá (VND)" value={price} onChangeText={setPrice} keyboardType="number-pad" />
+        <Field label="Giá bán (VND)" value={price} onChangeText={setPrice} keyboardType="number-pad" />
+        <Field label="Giá vốn (VND, để trống = 0)" value={cost} onChangeText={setCost} keyboardType="number-pad" />
         <Field label="Tồn kho (để trống nếu không theo dõi)" value={stock} onChangeText={setStock} keyboardType="number-pad" />
         <Button
           title="Thêm vào thực đơn"
@@ -293,8 +368,8 @@ function MenuTab() {
           disabled={!valid}
           onPress={() =>
             run(async () => {
-              await post('/menu', { name: name.trim(), price: priceNum, stock: stockNum });
-              setName(''); setPrice(''); setStock('');
+              await post('/menu', { name: name.trim(), price: priceNum, cost: costNum, stock: stockNum });
+              setName(''); setPrice(''); setCost(''); setStock('');
               await reload();
             }, 'Đã thêm món.')
           }
@@ -307,7 +382,7 @@ function MenuTab() {
           <Row style={{ justifyContent: 'space-between' }}>
             <View style={{ flex: 1 }}>
               <T bold>{m.name}</T>
-              <T muted size={12}>{money(m.price)} · {m.stock === null ? 'không theo dõi kho' : `còn ${m.stock}`}</T>
+              <T muted size={12}>{money(m.price)} (vốn {money(m.cost)}) · {m.stock === null ? 'không theo dõi kho' : `còn ${m.stock}`}</T>
             </View>
             <Button
               variant={m.active ? 'secondary' : 'primary'}
