@@ -137,3 +137,24 @@ export const EXPENSE_LABEL: Record<string, string> = {
 
 /** Điểm đổi ra tiền theo quy tắc của server (1 điểm = point_value_vnd đồng). */
 export const pointsToVnd = (points: number, pointValue = 100) => points * pointValue;
+
+/**
+ * Tiến độ phiên hát: tỉ lệ thời gian đã qua (0..1) và số phút còn lại (âm nếu quá giờ).
+ * Dữ liệu thiếu/sai thì ratio 0 và valid=false để giao diện không hiện số vô nghĩa.
+ */
+export function stayProgress(checkinIso: string | null | undefined, endIso: string | null | undefined, nowMs: number) {
+  const s = Date.parse(checkinIso ?? '');
+  const e = Date.parse(endIso ?? '');
+  if (!isFinite(s) || !isFinite(e) || e <= s) {
+    return { valid: false, ratio: 0, minutesLeft: 0, overdue: false };
+  }
+  const minutesLeft = Math.ceil((e - nowMs) / 60000);
+  return { valid: true, ratio: Math.min(Math.max((nowMs - s) / (e - s), 0), 1), minutesLeft, overdue: minutesLeft < 0 };
+}
+
+const hm = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} giờ${m % 60 ? ` ${String(m % 60).padStart(2, '0')}` : ''}` : `${m} phút`);
+
+/** "Còn 25 phút", "Còn 1 giờ 05", "Quá 10 phút". */
+export function fmtRemaining(minutesLeft: number): string {
+  return minutesLeft >= 0 ? `Còn ${hm(minutesLeft)}` : `Quá ${hm(-minutesLeft)}`;
+}

@@ -107,6 +107,20 @@ export function LoadMore({ hasMore, loading, onPress }: { hasMore: boolean; load
   return hasMore ? <Button title="Tải thêm" variant="secondary" loading={loading} onPress={onPress} /> : null;
 }
 
+/** Đồng hồ cho màn hình hiển thị thời gian còn lại: cập nhật mỗi `intervalMs`, chỉ khi app đang hiện. */
+export function useNow(intervalMs = 30000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (AppState.currentState === 'active') {
+        setNow(Date.now());
+      }
+    }, intervalMs);
+    return () => clearInterval(t);
+  }, [intervalMs]);
+  return now;
+}
+
 // Số thông báo chưa đọc: poll định kỳ khi app đang hiện; màn hình thông báo gọi refreshUnread() sau khi đọc để huy hiệu đổi ngay.
 const unreadListeners = new Set<() => void>();
 export const refreshUnread = () => unreadListeners.forEach(fn => fn());

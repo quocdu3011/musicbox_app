@@ -72,3 +72,38 @@ test('pointsToVnd: 1 điểm = 100đ mặc định, theo quy tắc server nếu 
   expect(pointsToVnd(25, 200)).toBe(5000);
   expect(pointsToVnd(0)).toBe(0);
 });
+
+import { fmtRemaining, stayProgress } from '../src/format';
+
+describe('stayProgress / fmtRemaining', () => {
+  const start = '2026-03-10T10:00:00.000Z';
+  const end = '2026-03-10T12:00:00.000Z';
+  const at = (iso: string) => Date.parse(iso);
+  test('giữa phiên: tỉ lệ và số phút còn lại', () => {
+    const p = stayProgress(start, end, at('2026-03-10T10:30:00.000Z'));
+    expect(p).toEqual({ valid: true, ratio: 0.25, minutesLeft: 90, overdue: false });
+  });
+  test('chưa tới/đúng giờ kết thúc/quá giờ', () => {
+    expect(stayProgress(start, end, at('2026-03-10T09:00:00.000Z')).ratio).toBe(0);
+    expect(stayProgress(start, end, at(end))).toMatchObject({ ratio: 1, minutesLeft: 0, overdue: false });
+    const late = stayProgress(start, end, at('2026-03-10T12:10:00.000Z'));
+    expect(late).toMatchObject({ ratio: 1, minutesLeft: -10, overdue: true });
+  });
+  test('làm tròn lên số phút còn lại (còn 30 giây vẫn là "1 phút")', () => {
+    expect(stayProgress(start, end, at(end) - 30000).minutesLeft).toBe(1);
+  });
+  test('dữ liệu thiếu hoặc sai thì không hiện số vô nghĩa', () => {
+    expect(stayProgress(null, end, 0).valid).toBe(false);
+    expect(stayProgress(start, undefined, 0).valid).toBe(false);
+    expect(stayProgress(end, start, 0).valid).toBe(false);
+    expect(stayProgress('abc', end, 0)).toEqual({ valid: false, ratio: 0, minutesLeft: 0, overdue: false });
+  });
+  test('fmtRemaining', () => {
+    expect(fmtRemaining(25)).toBe('Còn 25 phút');
+    expect(fmtRemaining(0)).toBe('Còn 0 phút');
+    expect(fmtRemaining(60)).toBe('Còn 1 giờ');
+    expect(fmtRemaining(65)).toBe('Còn 1 giờ 05');
+    expect(fmtRemaining(-10)).toBe('Quá 10 phút');
+    expect(fmtRemaining(-125)).toBe('Quá 2 giờ 05');
+  });
+});
