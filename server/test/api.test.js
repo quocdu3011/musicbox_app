@@ -6,7 +6,7 @@ import net from 'node:net';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb } from '../src/db.js';
+import { openDb, ensureColumn } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { seed, DEMO } from '../src/seed.js';
 import { computeAmount } from '../src/pricing.js';
@@ -606,4 +606,13 @@ test('thực đơn: chỉ quản lý chỉnh sửa; khách không xem; dữ li�
   assert.equal((await api('PATCH', `/menu/${crypto.randomUUID()}`, { token: tok.manager, body: { price: 1 } })).status, 404);
   assert.equal((await api('PATCH', `/menu/${created.body.id}`, { token: tok.manager, body: { stock: null } })).status, 200);
   assert.equal(db.prepare('SELECT stock FROM menu_items WHERE id = ?').get(created.body.id).stock, null);
+});
+
+test('ensureColumn: thêm cột vào bảng cũ, giữ dữ liệu, chạy lại không lỗi', () => {
+  const d = openDb(':memory:');
+  d.exec('CREATE TABLE legacy (id TEXT PRIMARY KEY, a TEXT); INSERT INTO legacy VALUES (\'1\', \'x\')');
+  ensureColumn(d, 'legacy', 'b', 'INTEGER NOT NULL DEFAULT 7');
+  ensureColumn(d, 'legacy', 'b', 'INTEGER NOT NULL DEFAULT 7');
+  assert.deepEqual({ ...d.prepare('SELECT * FROM legacy').get() }, { id: '1', a: 'x', b: 7 });
+  assert.equal(d.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('legacy')").get().n, 3);
 });

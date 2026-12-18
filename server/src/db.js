@@ -152,6 +152,12 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 `;
 
+/** Thêm cột nếu chưa có. CREATE TABLE IF NOT EXISTS không đụng tới bảng đã tồn tại trong DB cũ. */
+export function ensureColumn(db, table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+
 export function openDb(file = process.env.DB_FILE || 'musicbox.db') {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
