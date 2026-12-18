@@ -6,9 +6,10 @@ import type { RootStackParamList } from '../navigation';
 import type { Booking, Payment, Stay } from '../types';
 import { get, post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, LoadMore, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
+import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, LoadMore, SkeletonCards, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
 import { BOOKING_STATUS, KIND_LABEL, METHOD_LABEL, fmtDateTime, fmtRange, money } from '../format';
-import { colors } from '../theme';
+import { Icon } from '../icons';
+import { space, statusColorOf, useTheme } from '../theme';
 
 const FILTERS: { key: string; label: string }[] = [
   { key: '', label: 'Tất cả' },
@@ -25,12 +26,13 @@ export function BookingsScreen() {
   const [status, setStatus] = useState('');
   const { items, loading, loadingMore, error, reload, more, hasMore } = usePaged<Booking>(`/bookings${status ? `?status=${status}` : ''}`, 'bookings');
   const isStaff = user?.role !== 'customer';
+  const { c } = useTheme();
   return (
     <Screen onRefresh={reload} refreshing={loading}>
       {isStaff ? (
-        <Button title="+ Đặt phòng hộ khách" variant="secondary" onPress={() => nav.navigate('BookRoom', { forGuest: true })} />
+        <Button title="Đặt phòng hộ khách" icon="plus" onPress={() => nav.navigate('BookRoom', { forGuest: true })} />
       ) : (
-        <Button title="+ Đặt phòng mới" variant="secondary" onPress={() => nav.navigate('BookRoom')} />
+        <Button title="Đặt phòng mới" icon="plus" onPress={() => nav.navigate('BookRoom')} />
       )}
       <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
         {FILTERS.map(f => (
@@ -38,16 +40,21 @@ export function BookingsScreen() {
         ))}
       </Row>
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      {!loading && items.length === 0 ? <Empty text="Chưa có đơn đặt phòng" /> : null}
+      {loading && items.length === 0 ? <SkeletonCards count={3} /> : null}
+      {!loading && items.length === 0 ? <Empty icon="calendar-days" text="Chưa có đơn đặt phòng" /> : null}
       {items.map(b => (
-        <Card key={b.id} onPress={() => nav.navigate('BookingDetail', { id: b.id })}>
+        <Card
+          key={b.id}
+          onPress={() => nav.navigate('BookingDetail', { id: b.id })}
+          accessibilityLabel={`Phòng ${b.room_code}, ${b.room_type}, ${BOOKING_STATUS[b.status]}, ${fmtRange(b.start_at, b.end_at)}, ${money(b.total_estimate)}`}
+          style={{ borderLeftWidth: 4, borderLeftColor: statusColorOf(c, b.status) }}>
           <Row style={{ justifyContent: 'space-between' }}>
-            <T bold size={16}>{b.room_code} · {b.room_type}</T>
+            <T variant="heading">{b.room_code} · {b.room_type}</T>
             <Badge text={BOOKING_STATUS[b.status]} status={b.status} />
           </Row>
           <T muted>{fmtRange(b.start_at, b.end_at)}</T>
           {isStaff ? <T muted>Khách: {b.customer_name ?? b.guest_name ?? '—'}</T> : null}
-          <T bold color={colors.primary}>{money(b.total_estimate)}</T>
+          <T bold color={c.primaryText} tabular>{money(b.total_estimate)}</T>
         </Card>
       ))}
       <LoadMore hasMore={hasMore} loading={loadingMore} onPress={more} />
@@ -62,6 +69,7 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
   const { data, error, reload } = useGet<{ booking: Booking; payments: Payment[] }>(`/bookings/${route.params.id}`);
   const isStaff = user?.role !== 'customer';
   const isManager = user?.role === 'manager';
+  const { c } = useTheme();
   const b = data?.booking;
 
   const payDeposit = (method: 'sandbox' | 'cash' | 'transfer') =>
@@ -102,18 +110,18 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
     return <Screen><ErrorBox message={error} onRetry={reload} /></Screen>;
   }
   if (!b) {
-    return <Screen><Empty text="Đang tải…" /></Screen>;
+    return <Screen><SkeletonCards count={2} /></Screen>;
   }
   return (
     <Screen onRefresh={reload}>
       {node}
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
-          <T bold size={20}>Phòng {b.room_code}</T>
+          <T variant="title">Phòng {b.room_code}</T>
           <Badge text={BOOKING_STATUS[b.status]} status={b.status} />
         </Row>
         <T muted>{b.room_type}</T>
-        <View style={{ height: 8 }} />
+        <View style={{ height: space.sm }} />
         <KV k="Thời gian" v={fmtRange(b.start_at, b.end_at)} />
         <KV k="Số người" v={String(b.guests)} />
         <KV k="Khách" v={b.customer_name ?? b.guest_name ?? '—'} />
@@ -129,7 +137,7 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
             <Card key={p.id}>
               <Row style={{ justifyContent: 'space-between' }}>
                 <T bold>{KIND_LABEL[p.kind]}</T>
-                <T bold color={p.kind === 'refund' ? colors.danger : colors.success}>
+                <T bold tabular color={p.kind === 'refund' ? c.danger : c.success}>
                   {p.kind === 'refund' ? '−' : '+'}{money(p.amount)}
                 </T>
               </Row>
@@ -141,7 +149,12 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
 
       {b.status === 'pending' ? (
         <>
-          <T muted style={{ marginBottom: 6 }}>Đơn được giữ chỗ 15 phút, cần đặt cọc để xác nhận.</T>
+          <Card>
+            <Row>
+              <Icon name="clock" size={18} color={c.warning} />
+              <T muted style={{ marginLeft: space.sm, flex: 1 }}>Đơn được giữ chỗ 15 phút, cần đặt cọc để xác nhận.</T>
+            </Row>
+          </Card>
           {isStaff ? (
             <>
               <Button title={`Thu cọc tiền mặt ${money(b.deposit)}`} loading={busy} onPress={() => payDeposit('cash')} />
@@ -177,15 +190,17 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
 
 export function PaymentsScreen() {
   const { items, loading, loadingMore, error, reload, more, hasMore } = usePaged<Payment>('/payments', 'payments');
+  const { c } = useTheme();
   return (
     <Screen onRefresh={reload} refreshing={loading}>
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      {!loading && items.length === 0 ? <Empty text="Chưa có giao dịch" /> : null}
+      {loading && items.length === 0 ? <SkeletonCards count={3} /> : null}
+      {!loading && items.length === 0 ? <Empty icon="credit-card" text="Chưa có giao dịch" /> : null}
       {items.map(p => (
         <Card key={p.id}>
           <Row style={{ justifyContent: 'space-between' }}>
             <T bold>{KIND_LABEL[p.kind]}</T>
-            <T bold color={p.kind === 'refund' ? colors.danger : colors.success}>
+            <T bold tabular color={p.kind === 'refund' ? c.danger : c.success}>
               {p.kind === 'refund' ? '−' : '+'}{money(p.amount)}
             </T>
           </Row>

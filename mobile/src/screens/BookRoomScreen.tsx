@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
 import type { Booking, Room } from '../types';
 import { errorMessage, get, post } from '../api';
-import { Button, Card, Field, Row, Stepper, T, useAction } from '../ui';
+import { Button, Card, Field, Row, SkeletonCards, Stepper, T, useAction, useToast } from '../ui';
 import { dowLabel, isoDateVn, money, vnToIso } from '../format';
-import { colors } from '../theme';
+import { Palette, useTheme, withAlpha } from '../theme';
 
 // Lưới giờ: mỗi ô 30 phút, từ 08:00 đến 24:00. Giờ đặt tối thiểu 1 tiếng (2 ô).
 const OPEN_H = 8;
@@ -17,8 +17,6 @@ const MIN_SLOTS = 2;
 const CELL_W = 44;
 const ROW_H = 44;
 const LABEL_W = 64;
-const BOOKED = colors.accent;
-const LOCKED = colors.muted + '55';
 
 interface ScheduleRoom extends Room {
   busy: { start_at: string; end_at: string }[];
@@ -53,6 +51,11 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const { busy, run } = useAction();
+  const toast = useToast();
+  const { c } = useTheme();
+  const s = useMemo(() => makeStyles(c), [c]);
+  const BOOKED = c.accent;
+  const LOCKED = withAlpha(c.muted, 0.35);
 
   const day = days[dayIdx];
   const slotStart = (slot: number) => {
@@ -69,7 +72,7 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
     const end = new Date(slotStart(SLOTS)).toISOString();
     get<{ rooms: ScheduleRoom[] }>(`/rooms/schedule?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`)
       .then(r => alive && setRooms(r.rooms))
-      .catch(e => alive && Alert.alert('Lỗi', errorMessage(e)));
+      .catch(e => alive && toast.error(errorMessage(e)));
     return () => {
       alive = false;
     };
@@ -173,14 +176,21 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 12 }}>
         <View style={s.pad}>
           <Card>
-            <T bold size={16}>Tháng {day.mo}, {day.y}</T>
+            <T variant="heading">Tháng {day.mo}, {day.y}</T>
             <Row style={{ marginTop: 10, justifyContent: 'space-between' }}>
               {days.map((d, i) => {
                 const active = i === dayIdx;
                 return (
-                  <Pressable key={i} onPress={() => setDayIdx(i)} style={[s.day, active && s.dayActive]}>
-                    <T size={11} color={active ? '#fff' : colors.muted}>{i === 0 ? 'Nay' : d.dow}</T>
-                    <T bold size={13} color={active ? '#fff' : colors.text}>{d.d}/{d.mo}</T>
+                  <Pressable
+                    key={i}
+                    onPress={() => setDayIdx(i)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${i === 0 ? 'Hôm nay' : d.dow} ngày ${d.d} tháng ${d.mo}`}
+                    accessibilityState={{ selected: active }}
+                    hitSlop={{ top: 4, bottom: 4 }}
+                    style={[s.day, active && s.dayActive]}>
+                    <T variant="caption" color={active ? c.onPrimary : c.muted}>{i === 0 ? 'Nay' : d.dow}</T>
+                    <T bold variant="label" color={active ? c.onPrimary : c.text}>{d.d}/{d.mo}</T>
                   </Pressable>
                 );
               })}
@@ -188,10 +198,10 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
           </Card>
 
           <Row style={{ flexWrap: 'wrap', marginTop: 4, marginBottom: 8 }}>
-            <Legend color="#fff" label="Trống" border />
+            <Legend color={c.surface} label="Trống" border />
             <Legend color={BOOKED} label="Đã đặt" />
             <Legend color={LOCKED} label="Khoá" />
-            <Legend color={colors.primary} label="Đang chọn" />
+            <Legend color={c.primary} label="Đang chọn" />
           </Row>
 
           {forGuest ? (
@@ -204,15 +214,15 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
 
         {/* Lưới phòng × giờ */}
         {rooms === null ? (
-          <T muted style={{ textAlign: 'center', marginVertical: 24 }}>Đang tải lịch…</T>
+          <View style={s.pad}><SkeletonCards count={3} /></View>
         ) : (
           <View style={s.gridWrap}>
             <View>
               <View style={[s.headCell, { width: LABEL_W, height: 32 }]} />
               {rooms.map(r => (
                 <View key={r.id} style={[s.labelCell, { width: LABEL_W, height: ROW_H }]}>
-                  <T bold size={13}>{r.code}</T>
-                  <T muted size={10}>{r.capacity} người</T>
+                  <T bold variant="label">{r.code}</T>
+                  <T muted variant="caption">{r.capacity} người</T>
                 </View>
               ))}
             </View>
@@ -221,7 +231,7 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
                 <Row>
                   {Array.from({ length: SLOTS / 2 }, (_, h) => (
                     <View key={h} style={[s.headCell, { width: CELL_W * 2, height: 32 }]}>
-                      <T size={11} muted>{hhmm(h * 2)}</T>
+                      <T variant="caption" muted>{hhmm(h * 2)}</T>
                     </View>
                   ))}
                 </Row>
@@ -230,11 +240,15 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
                     {Array.from({ length: SLOTS }, (_, i) => {
                       const st = cellState(r, i);
                       const picked = sel?.roomId === r.id && i >= sel.from && i <= sel.to;
-                      const bg = picked ? colors.primary : st === 'booked' ? BOOKED : st === 'locked' ? LOCKED : '#fff';
+                      const bg = picked ? c.primary : st === 'booked' ? BOOKED : st === 'locked' ? LOCKED : c.surface;
+                      const stateText = picked ? 'đang chọn' : st === 'free' ? 'trống' : st === 'booked' ? 'đã đặt' : 'không đặt được';
                       return (
                         <Pressable
                           key={i}
                           onPress={() => tap(r, i)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Phòng ${r.code}, ${hhmm(i)}, ${stateText}`}
+                          accessibilityState={{ selected: picked, disabled: st !== 'free' && !picked }}
                           style={[s.cell, { width: CELL_W, height: ROW_H, backgroundColor: bg }, i % 2 === 1 && s.cellHour]}
                         />
                       );
@@ -245,7 +259,7 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
             </ScrollView>
           </View>
         )}
-        <T muted size={12} style={{ marginHorizontal: 16, marginTop: 8 }}>
+        <T muted variant="caption" style={{ marginHorizontal: 16, marginTop: 8 }}>
           Chạm ô bắt đầu rồi chạm ô kết thúc (tối thiểu 1 giờ). Ô xám là quá giờ, đang bảo trì hoặc phòng không đủ chỗ.
         </T>
       </ScrollView>
@@ -260,33 +274,34 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
         </Row>
         <Row style={{ justifyContent: 'space-between', marginBottom: 10 }}>
           <T bold>Tổng giờ: {valid ? `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}` : '—'}</T>
-          <T bold color={colors.primary}>Tổng tiền: {valid ? money(price) : '—'}</T>
+          <T bold color={c.primaryText} tabular>Tổng tiền: {valid ? money(price) : '—'}</T>
         </Row>
-        <Button title="TIẾP THEO" loading={busy} disabled={!valid || (forGuest && !guestName.trim())} onPress={next} />
+        <Button title="Tiếp theo" icon="chevron-right" loading={busy} disabled={!valid || (forGuest && !guestName.trim())} onPress={next} />
       </View>
     </View>
   );
 }
 
 function Legend({ color, label, border }: { color: string; label: string; border?: boolean }) {
+  const { c } = useTheme();
   return (
     <Row style={{ marginRight: 14, marginBottom: 4 }}>
-      <View style={[s.legendBox, { backgroundColor: color }, border && { borderWidth: 1, borderColor: colors.border }]} />
-      <T size={12}>{label}</T>
+      <View style={[{ width: 16, height: 16, borderRadius: 4, marginRight: 6 }, { backgroundColor: color }, border && { borderWidth: 1, borderColor: c.border }]} />
+      <T variant="caption">{label}</T>
     </Row>
   );
 }
 
-const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.bg },
-  pad: { padding: 16, paddingBottom: 0 },
-  day: { alignItems: 'center', paddingVertical: 6, width: 44, borderRadius: 12, borderWidth: 1, borderColor: colors.border },
-  dayActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  legendBox: { width: 16, height: 16, borderRadius: 4, marginRight: 6 },
-  gridWrap: { flexDirection: 'row', backgroundColor: colors.card, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border },
-  headCell: { justifyContent: 'center', alignItems: 'flex-start', paddingLeft: 4, backgroundColor: colors.bg, borderBottomWidth: 1, borderColor: colors.border },
-  labelCell: { justifyContent: 'center', paddingLeft: 8, borderBottomWidth: 1, borderRightWidth: 1, borderColor: colors.border, backgroundColor: colors.bg },
-  cell: { borderBottomWidth: 1, borderRightWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  cellHour: { borderRightWidth: 1 },
-  bar: { backgroundColor: colors.card, padding: 16, borderTopWidth: 1, borderColor: colors.border },
-});
+const makeStyles = (c: Palette) =>
+  StyleSheet.create({
+    root: { flex: 1, backgroundColor: c.bg },
+    pad: { padding: 16, paddingBottom: 0 },
+    day: { alignItems: 'center', paddingVertical: 6, width: 44, minHeight: 48, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised },
+    dayActive: { backgroundColor: c.primary, borderColor: c.primary },
+    gridWrap: { flexDirection: 'row', backgroundColor: c.surface, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border },
+    headCell: { justifyContent: 'center', alignItems: 'flex-start', paddingLeft: 4, backgroundColor: c.bg, borderBottomWidth: 1, borderColor: c.border },
+    labelCell: { justifyContent: 'center', paddingLeft: 8, borderBottomWidth: 1, borderRightWidth: 1, borderColor: c.border, backgroundColor: c.bg },
+    cell: { borderBottomWidth: 1, borderRightWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+    cellHour: { borderRightWidth: 1 },
+    bar: { backgroundColor: c.surface, padding: 16, borderTopWidth: 1, borderColor: c.border },
+  });
