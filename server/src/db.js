@@ -111,6 +111,29 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   locked_until TEXT
 );
 
+CREATE TABLE IF NOT EXISTS menu_items (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'drink',
+  price INTEGER NOT NULL CHECK (price >= 0),
+  stock INTEGER CHECK (stock IS NULL OR stock >= 0), -- NULL = không theo dõi tồn kho
+  active INTEGER NOT NULL DEFAULT 1
+);
+
+-- Tên và đơn giá được chép vào dòng gọi món để hóa đơn không đổi khi thực đơn đổi giá.
+CREATE TABLE IF NOT EXISTS stay_items (
+  id TEXT PRIMARY KEY,
+  stay_id TEXT NOT NULL REFERENCES stays(id),
+  menu_item_id TEXT NOT NULL REFERENCES menu_items(id),
+  name TEXT NOT NULL,
+  unit_price INTEGER NOT NULL,
+  qty INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 99),
+  voided INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT REFERENCES users(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stay_items_stay ON stay_items(stay_id);
+
 CREATE TABLE IF NOT EXISTS login_ip_attempts (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,

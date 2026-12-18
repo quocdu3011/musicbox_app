@@ -532,3 +532,78 @@ test('server chạy TLS thật: https phục vụ được, trả HSTS, từ ch�
   // HTTP thuần vào cổng TLS không đọc được gì
   await assert.rejects(fetch(`http://127.0.0.1:${port}/health`));
 });
+
+test('gọi món: tồn kho, hủy món hoàn kho, hóa đơn gộp tiền giờ + món, khóa sau check-out', async () => {
+  const menu = (await api('GET', '/menu', { token: tok.staff })).body.items;
+  const beer = menu.find((i) => i.name.startsWith('Bia'));
+  const fruit = menu.find((i) => i.stock === null);
+  const rooms = (await api('GET', '/rooms', { token: tok.staff })).body.rooms;
+  const stay = (await api('POST', '/stays/walk-in', {
+    token: tok.staff, body: { room_id: rooms.find((r) => r.code === 'S01').id, planned_minutes: 60, guest_name: 'Khách gọi món', guests: 4 },
+  })).body.stay;
+  const sid = stay.id;
+  const stockOf = (id) => db.prepare('SELECT stock FROM menu_items WHERE id = ?').get(id).stock;
+  db.prepare('UPDATE menu_items SET stock = 5 WHERE id = ?').run(beer.id); // kho nhỏ để thử hết hàng (qty tối đa 99)
+  const beer0 = stockOf(beer.id);
+
+  // gọi món: dòng giữ đơn giá tại thời điểm gọi, trừ kho
+  const a1 = await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: beer.id, qty: 3 } });
+  assert.equal(a1.status, 201);
+  assert.equal(a1.body.stay.items_total, beer.price * 3);
+  assert.equal(stockOf(beer.id), beer0 - 3);
+  await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: fruit.id } }); // qty mặc định 1, không theo dõi kho
+  assert.equal(stockOf(fruit.id), null);
+  // đổi giá thực đơn không làm đổi dòng đã gọi
+  assert.equal((await api('PATCH', `/menu/${beer.id}`, { token: tok.manager, body: { price: beer.price + 5000 } })).status, 200);
+  assert.equal((await api('GET', `/stays/${sid}`, { token: tok.staff })).body.stay.items_total, beer.price * 3 + fruit.price);
+  await api('PATCH', `/menu/${beer.id}`, { token: tok.manager, body: { price: beer.price } });
+
+  // hết hàng, dữ liệu sai
+  assert.equal((await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: beer.id, qty: beer0 } })).status, 409);
+  assert.equal(stockOf(beer.id), beer0 - 3); // thất bại không trừ kho
+  assert.equal((await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: beer.id, qty: 0 } })).status, 400);
+  assert.equal((await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: crypto.randomUUID() } })).status, 404);
+
+  // hủy một dòng: hoàn kho, không tính tiền, không hủy hai lần
+  const line = (await api('GET', `/stays/${sid}`, { token: tok.staff })).body.stay.items.find((i) => i.name.startsWith('Bia'));
+  const v = await api('DELETE', `/stays/${sid}/items/${line.id}`, { token: tok.staff });
+  assert.equal(v.status, 200);
+  assert.equal(v.body.stay.items_total, fruit.price);
+  assert.equal(stockOf(beer.id), beer0);
+  assert.equal((await api('DELETE', `/stays/${sid}/items/${line.id}`, { token: tok.staff })).status, 409);
+
+  // món ngừng bán thì không gọi được
+  await api('PATCH', `/menu/${fruit.id}`, { token: tok.manager, body: { active: false } });
+  assert.equal((await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: fruit.id } })).status, 404);
+  await api('PATCH', `/menu/${fruit.id}`, { token: tok.manager, body: { active: true } });
+
+  // check-out: tổng = tiền giờ + món còn hiệu lực
+  await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: beer.id, qty: 2 } });
+  const co = (await api('POST', `/stays/${sid}/check-out`, { token: tok.staff })).body.stay;
+  const itemsTotal = fruit.price + beer.price * 2;
+  assert.equal(co.items_total, itemsTotal);
+  assert.ok(co.total_amount > itemsTotal); // còn tiền giờ (tối thiểu 1 giờ)
+  assert.equal(co.amount_due, co.total_amount); // khách vãng lai không có cọc
+  const room = co.total_amount - itemsTotal;
+  assert.equal(room, computeAmount(co.price_per_hour, Date.parse(co.checkin_at), Date.parse(co.checkin_at) + 60 * 60000, db.prepare('SELECT * FROM price_rules').all()));
+  // sau check-out không gọi thêm hay hủy món
+  assert.equal((await api('POST', `/stays/${sid}/items`, { token: tok.staff, body: { menu_item_id: beer.id } })).status, 409);
+  assert.equal((await api('DELETE', `/stays/${sid}/items/${co.items[0].id}`, { token: tok.staff })).status, 409);
+  // thu tiền theo tổng gộp
+  await api('POST', `/stays/${sid}/pay`, { token: tok.staff, body: { method: 'cash' } });
+  assert.equal(db.prepare("SELECT amount FROM payments WHERE stay_id = ? AND kind = 'final'").get(sid).amount, co.total_amount);
+});
+
+test('thực đơn: chỉ quản lý chỉnh sửa; khách không xem; dữ liệu sai bị từ chối', async () => {
+  const item = { name: 'Cà phê', price: 30000, category: 'drink', stock: 10 };
+  assert.equal((await api('POST', '/menu', { token: tok.staff, body: item })).status, 403);
+  assert.equal((await api('GET', '/menu', { token: tok.customer })).status, 403);
+  assert.equal((await api('POST', '/menu', { token: tok.manager, body: { ...item, price: -1 } })).status, 400);
+  assert.equal((await api('POST', '/menu', { token: tok.manager, body: { ...item, stock: 1.5 } })).status, 400);
+  const created = await api('POST', '/menu', { token: tok.manager, body: item });
+  assert.equal(created.status, 201);
+  assert.equal((await api('PATCH', `/menu/${created.body.id}`, { token: tok.staff, body: { price: 1 } })).status, 403);
+  assert.equal((await api('PATCH', `/menu/${crypto.randomUUID()}`, { token: tok.manager, body: { price: 1 } })).status, 404);
+  assert.equal((await api('PATCH', `/menu/${created.body.id}`, { token: tok.manager, body: { stock: null } })).status, 200);
+  assert.equal(db.prepare('SELECT stock FROM menu_items WHERE id = ?').get(created.body.id).stock, null);
+});

@@ -11,6 +11,7 @@ import paymentRoutes from './routes/payments.js';
 import shiftRoutes from './routes/shifts.js';
 import reportRoutes from './routes/reports.js';
 import auditRoutes from './routes/audit.js';
+import menuRoutes from './routes/menu.js';
 
 export function createApp(db) {
   const app = express();
@@ -40,6 +41,7 @@ export function createApp(db) {
   app.use('/payments', auth, paymentRoutes(db));
   app.use('/stays', auth, staff, stayRoutes(db));
   app.use('/shifts', auth, staff, shiftRoutes(db));
+  app.use('/menu', auth, staff, menuRoutes(db, { manager }));
   app.use('/users', auth, manager, userRoutes(db));
   app.use('/reports', auth, manager, reportRoutes(db));
   app.use('/audit', auth, manager, auditRoutes(db));

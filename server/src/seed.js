@@ -39,6 +39,17 @@ export function seed(db) {
     db.prepare('INSERT INTO price_rules (id, name, start_hour, end_hour, multiplier, weekend_only) VALUES (?,?,?,?,?,?)').run(uuid(), name, s, e, m, w);
   rule('Giờ cao điểm tối', 18, 24, 1.25, 0);
   rule('Cuối tuần', 0, 24, 1.15, 1);
+
+  const menu = [
+    ['Bia Tiger (lon)', 'drink', 25000, 200],
+    ['Nước suối', 'drink', 10000, 200],
+    ['Nước ngọt', 'drink', 15000, 200],
+    ['Snack', 'food', 20000, 100],
+    ['Trái cây dĩa', 'food', 90000, null],
+  ];
+  for (const [name, category, price, stock] of menu) {
+    db.prepare('INSERT INTO menu_items (id, name, category, price, stock, active) VALUES (?,?,?,?,?,1)').run(uuid(), name, category, price, stock);
+  }
   return true;
 }
 

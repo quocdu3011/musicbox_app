@@ -20,6 +20,8 @@ export default function stayRoutes(db) {
       )
       .get(id);
     if (!s) throw notFound('Không tìm thấy phiên hát');
+    s.items = db.prepare('SELECT id, menu_item_id, name, unit_price, qty, voided, created_at FROM stay_items WHERE stay_id = ? ORDER BY created_at').all(s.id);
+    s.items_total = s.items.filter((i) => !i.voided).reduce((sum, i) => sum + i.unit_price * i.qty, 0);
     return s;
   };
 
@@ -133,6 +135,43 @@ export default function stayRoutes(db) {
     res.json({ stay: getStay(s.id) });
   });
 
+  // Gọi món cho phiên đang hát. Có theo dõi tồn kho thì trừ kho ngay trong transaction.
+  r.post('/:id/items', (req, res) => {
+    const body = parse(z.object({ menu_item_id: z.string().uuid(), qty: z.number().int().min(1).max(99).default(1) }), req.body);
+    const s = getStay(req.params.id);
+    if (s.status !== 'active') throw conflict('Phiên hát đã kết thúc, không gọi thêm món');
+    const itemId = tx(db, () => {
+      const m = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(body.menu_item_id);
+      if (!m || !m.active) throw notFound('Món không có trong thực đơn');
+      if (m.stock !== null) {
+        if (m.stock < body.qty) throw conflict(`${m.name} chỉ còn ${m.stock}`);
+        db.prepare('UPDATE menu_items SET stock = stock - ? WHERE id = ?').run(body.qty, m.id);
+      }
+      const id = uuid();
+      db.prepare('INSERT INTO stay_items (id, stay_id, menu_item_id, name, unit_price, qty, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)').run(
+        id, s.id, m.id, m.name, m.price, body.qty, req.user.id, nowIso(),
+      );
+      return id;
+    });
+    audit(db, req, 'stay.add_item', 'stay', s.id, { item_id: itemId, menu_item_id: body.menu_item_id, qty: body.qty });
+    res.status(201).json({ stay: getStay(s.id) });
+  });
+
+  // Hủy một dòng gọi món (gọi nhầm): giữ lại dòng để đối soát, hoàn tồn kho.
+  r.delete('/:id/items/:itemId', (req, res) => {
+    const s = getStay(req.params.id);
+    if (s.status !== 'active') throw conflict('Phiên hát đã kết thúc, không hủy món được nữa');
+    tx(db, () => {
+      const it = db.prepare('SELECT * FROM stay_items WHERE id = ? AND stay_id = ?').get(req.params.itemId, s.id);
+      if (!it) throw notFound('Không tìm thấy dòng gọi món');
+      if (it.voided) throw conflict('Dòng này đã được hủy');
+      db.prepare('UPDATE stay_items SET voided = 1 WHERE id = ?').run(it.id);
+      db.prepare('UPDATE menu_items SET stock = stock + ? WHERE id = ? AND stock IS NOT NULL').run(it.qty, it.menu_item_id);
+    });
+    audit(db, req, 'stay.void_item', 'stay', s.id, { item_id: req.params.itemId });
+    res.json({ stay: getStay(s.id) });
+  });
+
   // Check-out: tính tiền theo thời gian thực tế, trừ cọc
   r.post('/:id/check-out', (req, res) => {
     const s = getStay(req.params.id);
@@ -140,7 +179,8 @@ export default function stayRoutes(db) {
     const rules = getRules(db);
     const out = new Date();
     const billedEnd = Math.max(out.getTime(), Date.parse(s.checkin_at) + MIN_BILL_MINUTES * 60000);
-    const total = computeAmount(s.price_per_hour, Date.parse(s.checkin_at), billedEnd, rules);
+    const roomAmount = computeAmount(s.price_per_hour, Date.parse(s.checkin_at), billedEnd, rules);
+    const total = roomAmount + s.items_total; // hóa đơn gộp: tiền giờ + đồ ăn/uống
     const held = depositHeld(db, s.booking_id);
     const due = Math.max(total - held, 0);
     const refund = Math.max(held - total, 0);
@@ -152,7 +192,7 @@ export default function stayRoutes(db) {
       db.prepare("UPDATE bookings SET status = 'completed' WHERE id = ?").run(s.booking_id);
       db.prepare("UPDATE rooms SET status = 'cleaning' WHERE id = ?").run(s.room_id);
     });
-    audit(db, req, 'stay.check_out', 'stay', s.id, { total, deposit_held: held, due, refund });
+    audit(db, req, 'stay.check_out', 'stay', s.id, { total, room_amount: roomAmount, items_total: s.items_total, deposit_held: held, due, refund });
     res.json({ stay: getStay(s.id) });
   });
 
