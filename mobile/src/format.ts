@@ -97,10 +97,15 @@ export const KIND_LABEL: Record<string, string> = {
   refund: 'Hoàn tiền',
 };
 
-/** Tách hóa đơn đã check-out thành tiền giờ và tiền đồ ăn/uống (total_amount đã gộp cả hai). */
-export function billBreakdown(total: number | null | undefined, itemsTotal: number | null | undefined) {
+/**
+ * Tách hóa đơn đã check-out. `total` là số phải trả sau giảm; tiền giờ = total + giảm − tiền món
+ * (không âm). Khi giảm vượt tiền giờ, phần dư được tính cho đồ ăn/uống nên tiền giờ về 0.
+ */
+export function billBreakdown(total: number | null | undefined, itemsTotal: number | null | undefined, discount?: number | null) {
   const items = itemsTotal ?? 0;
-  return { room: Math.max((total ?? 0) - items, 0), items, total: total ?? 0 };
+  const off = discount ?? 0;
+  const t = total ?? 0;
+  return { room: Math.max(t + off - items, 0), items, discount: off, total: t };
 }
 
 /** Ngày lễ nhập tay: 'YYYY-MM-DD' (một ngày) hoặc 'MM-DD' (lặp hằng năm); phải là ngày có thật (02-29 chấp nhận). */

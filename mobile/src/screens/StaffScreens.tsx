@@ -3,8 +3,8 @@ import { Alert, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation';
-import type { MenuItem, Room, Shift, Stay } from '../types';
-import { del, patch, post } from '../api';
+import type { BillPreview, MenuItem, Room, Shift, Stay } from '../types';
+import { del, get, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet } from '../ui';
 import { ROOM_STATUS, billBreakdown, fmtDateTime, fmtTime, money } from '../format';
@@ -112,6 +112,8 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
   const { data, error, reload } = useGet<{ stay: Stay }>(`/stays/${route.params.id}`);
   const [showRooms, setShowRooms] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
+  const [promo, setPromo] = useState('');
+  const [preview, setPreview] = useState<BillPreview | null>(null);
   const menuQ = useGet<{ items: MenuItem[] }>(showMenu ? '/menu' : null);
   const boardQ = useGet<{ rooms: Room[] }>(showRooms ? '/rooms/board' : null);
   const s = data?.stay;
@@ -188,8 +190,9 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
 
       {done ? (
         <Card>
-          <KV k="Tiền giờ hát" v={money(billBreakdown(s.total_amount, s.items_total).room)} />
-          <KV k="Tiền đồ ăn / uống" v={money(billBreakdown(s.total_amount, s.items_total).items)} />
+          <KV k="Tiền giờ hát" v={money(billBreakdown(s.total_amount, s.items_total, s.discount).room)} />
+          <KV k="Tiền đồ ăn / uống" v={money(billBreakdown(s.total_amount, s.items_total, s.discount).items)} />
+          {s.discount ? <KV k={`Giảm giá (${s.promo_code ?? 'khuyến mãi'})`} v={`− ${money(s.discount)}`} /> : null}
           <KV k="Tổng cộng" v={money(s.total_amount)} bold />
           <KV k="Đã đặt cọc" v={money(s.deposit_paid)} />
           {s.amount_due ? <KV k="Khách cần trả" v={money(s.amount_due)} bold /> : null}
@@ -227,11 +230,38 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
               {boardQ.data && boardQ.data.rooms.filter(r => r.status === 'available' && r.capacity >= s.guests).length === 0 ? <T muted>Không có phòng trống phù hợp</T> : null}
             </Card>
           ) : null}
+          <H>Thanh toán</H>
+          <Card>
+            <Field label="Mã khuyến mãi (nếu có)" value={promo} onChangeText={v => { setPromo(v.toUpperCase()); setPreview(null); }} autoCapitalize="characters" maxLength={20} />
+            <Button
+              title="Xem hóa đơn tạm tính"
+              variant="secondary"
+              loading={busy}
+              onPress={() =>
+                run(async () => {
+                  setPreview(await get<BillPreview>(`/stays/${route.params.id}/bill${promo.trim() ? `?promo_code=${encodeURIComponent(promo.trim())}` : ''}`));
+                })
+              }
+            />
+            {preview ? (
+              <>
+                <KV k="Tiền giờ hát (tạm tính)" v={money(preview.room)} />
+                <KV k="Tiền đồ ăn / uống" v={money(preview.items)} />
+                {preview.discount ? <KV k="Giảm giá" v={`− ${money(preview.discount)}`} /> : null}
+                <KV k="Tạm tính phải trả" v={money(preview.payable)} bold />
+                {preview.promo_error ? <T color={colors.danger}>{preview.promo_error}</T> : null}
+              </>
+            ) : null}
+          </Card>
           <Button
             title="Check-out & tính tiền"
             variant="danger"
             loading={busy}
-            onPress={() => confirm('Check-out?', 'Kết thúc phiên hát và tính tiền theo thời gian thực tế (tối thiểu 1 giờ).', () => act('check-out'))}
+            onPress={() =>
+              confirm('Check-out?', 'Kết thúc phiên hát và tính tiền theo thời gian thực tế (tối thiểu 1 giờ).', () =>
+                act('check-out', promo.trim() ? { promo_code: promo.trim() } : undefined),
+              )
+            }
           />
         </>
       ) : null}

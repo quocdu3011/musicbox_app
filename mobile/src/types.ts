@@ -88,6 +88,8 @@ export interface Stay {
   paid: number;
   items?: StayItem[];
   items_total?: number;
+  discount?: number;
+  promo_code?: string | null;
 }
 
 export interface StayItem {
@@ -149,4 +151,26 @@ export interface AppNotification {
   entity_id: string | null;
   read_at: string | null;
   created_at: string;
+}
+
+export interface Promo {
+  id: string;
+  code: string;
+  kind: 'percent' | 'fixed';
+  value: number;
+  min_total: number;
+  max_uses: number | null;
+  used_count: number;
+  valid_from: string | null;
+  valid_to: string | null;
+  active: boolean;
+}
+
+export interface BillPreview {
+  room: number;
+  items: number;
+  gross: number;
+  discount: number;
+  payable: number;
+  promo_error: string | null;
 }

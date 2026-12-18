@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
-import type { AuditLog, MenuItem, RoomType, Shift, User } from '../types';
+import type { AuditLog, MenuItem, Promo, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
@@ -118,7 +118,7 @@ export function DashboardScreen() {
   );
 }
 
-type Tab = 'users' | 'rooms' | 'menu' | 'expenses' | 'shifts' | 'prices' | 'audit';
+type Tab = 'users' | 'rooms' | 'menu' | 'expenses' | 'promos' | 'shifts' | 'prices' | 'audit';
 
 export function AdminScreen() {
   const [tab, setTab] = useState<Tab>('users');
@@ -129,6 +129,7 @@ export function AdminScreen() {
         <Chip label="Phòng" active={tab === 'rooms'} onPress={() => setTab('rooms')} />
         <Chip label="Thực đơn" active={tab === 'menu'} onPress={() => setTab('menu')} />
         <Chip label="Chi phí" active={tab === 'expenses'} onPress={() => setTab('expenses')} />
+        <Chip label="Khuyến mãi" active={tab === 'promos'} onPress={() => setTab('promos')} />
         <Chip label="Xếp ca" active={tab === 'shifts'} onPress={() => setTab('shifts')} />
         <Chip label="Giá phòng" active={tab === 'prices'} onPress={() => setTab('prices')} />
         <Chip label="Nhật ký" active={tab === 'audit'} onPress={() => setTab('audit')} />
@@ -137,6 +138,7 @@ export function AdminScreen() {
       {tab === 'rooms' ? <RoomsTab /> : null}
       {tab === 'menu' ? <MenuTab /> : null}
       {tab === 'expenses' ? <ExpensesTab /> : null}
+      {tab === 'promos' ? <PromosTab /> : null}
       {tab === 'shifts' ? <ShiftsTab /> : null}
       {tab === 'prices' ? <PricesTab /> : null}
       {tab === 'audit' ? <AuditTab /> : null}
@@ -283,6 +285,69 @@ function ShiftsTab() {
           {s.status === 'scheduled' ? (
             <Button title="Xóa ca" variant="ghost" onPress={() => confirm('Xóa ca?', '', () => run(async () => { await del(`/shifts/${s.id}`); await shifts.reload(); }), true)} />
           ) : null}
+        </Card>
+      ))}
+    </>
+  );
+}
+
+function PromosTab() {
+  const { busy, run } = useAction();
+  const { data, error, reload } = useGet<{ promos: Promo[] }>('/promos');
+  const [code, setCode] = useState('');
+  const [kind, setKind] = useState<'percent' | 'fixed'>('percent');
+  const [value, setValue] = useState('');
+  const [minTotal, setMinTotal] = useState('');
+  const [maxUses, setMaxUses] = useState('');
+  const valueNum = Number(value);
+  const minNum = minTotal.trim() === '' ? 0 : Number(minTotal);
+  const maxNum = maxUses.trim() === '' ? null : Number(maxUses);
+  const valid =
+    /^[A-Za-z0-9_-]{3,20}$/.test(code.trim()) && Number.isInteger(valueNum) && valueNum >= 1 && (kind === 'fixed' || valueNum <= 100) &&
+    Number.isInteger(minNum) && minNum >= 0 && (maxNum === null || (Number.isInteger(maxNum) && maxNum >= 1));
+  return (
+    <>
+      <H>Tạo mã khuyến mãi</H>
+      <Card>
+        <Field label="Mã (3-20 ký tự chữ/số/-/_)" value={code} onChangeText={t => setCode(t.toUpperCase())} autoCapitalize="characters" maxLength={20} />
+        <Row>
+          <Chip label="Giảm theo %" active={kind === 'percent'} onPress={() => setKind('percent')} />
+          <Chip label="Giảm số tiền" active={kind === 'fixed'} onPress={() => setKind('fixed')} />
+        </Row>
+        <Field label={kind === 'percent' ? 'Phần trăm giảm (1-100)' : 'Số tiền giảm (VND)'} value={value} onChangeText={setValue} keyboardType="number-pad" />
+        <Field label="Hóa đơn tối thiểu (VND, để trống = 0)" value={minTotal} onChangeText={setMinTotal} keyboardType="number-pad" />
+        <Field label="Số lượt dùng tối đa (để trống = không giới hạn)" value={maxUses} onChangeText={setMaxUses} keyboardType="number-pad" />
+        <Button
+          title="Tạo mã"
+          loading={busy}
+          disabled={!valid}
+          onPress={() =>
+            run(async () => {
+              await post('/promos', { code: code.trim(), kind, value: valueNum, min_total: minNum, max_uses: maxNum });
+              setCode(''); setValue(''); setMinTotal(''); setMaxUses('');
+              await reload();
+            }, 'Đã tạo mã.')
+          }
+        />
+      </Card>
+      <H>Danh sách mã</H>
+      {error ? <ErrorBox message={error} onRetry={reload} /> : null}
+      {data?.promos.length === 0 ? <Empty text="Chưa có mã nào" /> : null}
+      {data?.promos.map(p => (
+        <Card key={p.id}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <View style={{ flex: 1 }}>
+              <T bold>{p.code} · {p.kind === 'percent' ? `${p.value}%` : money(p.value)}</T>
+              <T muted size={12}>
+                Đã dùng {p.used_count}{p.max_uses !== null ? `/${p.max_uses}` : ''}{p.min_total ? ` · từ ${money(p.min_total)}` : ''}{p.valid_to ? ` · đến ${fmtDateTime(p.valid_to)}` : ''}
+              </T>
+            </View>
+            <Button
+              variant={p.active ? 'secondary' : 'primary'}
+              title={p.active ? 'Tắt' : 'Bật'}
+              onPress={() => run(async () => { await patch(`/promos/${p.id}`, { active: !p.active }); await reload(); })}
+            />
+          </Row>
         </Card>
       ))}
     </>

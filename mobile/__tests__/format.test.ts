@@ -24,11 +24,11 @@ import { billBreakdown } from '../src/format';
 
 describe('billBreakdown', () => {
   test('tách tiền giờ và tiền món từ tổng gộp', () => {
-    expect(billBreakdown(250000, 70000)).toEqual({ room: 180000, items: 70000, total: 250000 });
+    expect(billBreakdown(250000, 70000)).toEqual({ room: 180000, items: 70000, discount: 0, total: 250000 });
   });
   test('không có món hoặc thiếu dữ liệu thì tiền món bằng 0, tiền giờ không âm', () => {
-    expect(billBreakdown(180000, undefined)).toEqual({ room: 180000, items: 0, total: 180000 });
-    expect(billBreakdown(null, null)).toEqual({ room: 0, items: 0, total: 0 });
+    expect(billBreakdown(180000, undefined)).toEqual({ room: 180000, items: 0, discount: 0, total: 180000 });
+    expect(billBreakdown(null, null)).toEqual({ room: 0, items: 0, discount: 0, total: 0 });
     expect(billBreakdown(50000, 90000).room).toBe(0);
   });
 });
@@ -52,5 +52,15 @@ describe('isValidDate / EXPENSE_LABEL', () => {
   });
   test('đủ nhãn cho các nhóm chi phí của server', () => {
     expect(Object.keys(EXPENSE_LABEL).sort()).toEqual(['maintenance', 'other', 'rent', 'salary', 'supplies', 'utilities']);
+  });
+});
+
+describe('billBreakdown với giảm giá', () => {
+  test('tiền giờ = tổng + giảm − món', () => {
+    expect(billBreakdown(225000, 70000, 25000)).toEqual({ room: 180000, items: 70000, discount: 25000, total: 225000 });
+  });
+  test('không giảm giá thì như cũ; giảm vượt tiền giờ thì tiền giờ về 0, không âm', () => {
+    expect(billBreakdown(250000, 70000)).toEqual({ room: 180000, items: 70000, discount: 0, total: 250000 });
+    expect(billBreakdown(0, 90000, 90000).room).toBe(0);
   });
 });
