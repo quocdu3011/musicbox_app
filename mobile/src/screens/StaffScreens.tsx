@@ -6,8 +6,8 @@ import type { RootStackParamList } from '../navigation';
 import type { BillPreview, MenuItem, Room, Shift, Stay } from '../types';
 import { del, get, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet } from '../ui';
-import { ROOM_STATUS, billBreakdown, fmtDateTime, fmtTime, money } from '../format';
+import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet } from '../ui';
+import { ROOM_STATUS, billBreakdown, fmtDateTime, fmtTime, money, pointsToVnd } from '../format';
 import { colors, statusColor } from '../theme';
 
 export function RoomBoardScreen() {
@@ -114,6 +114,8 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
   const [showMenu, setShowMenu] = useState(false);
   const [promo, setPromo] = useState('');
   const [preview, setPreview] = useState<BillPreview | null>(null);
+  const [usePoints, setUsePoints] = useState(false);
+  const [pointsBalance, setPointsBalance] = useState<number | null>(null); // giữ riêng để chip dùng điểm không biến mất khi làm mới bản xem trước
   const menuQ = useGet<{ items: MenuItem[] }>(showMenu ? '/menu' : null);
   const boardQ = useGet<{ rooms: Room[] }>(showRooms ? '/rooms/board' : null);
   const s = data?.stay;
@@ -192,7 +194,7 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
         <Card>
           <KV k="Tiền giờ hát" v={money(billBreakdown(s.total_amount, s.items_total, s.discount).room)} />
           <KV k="Tiền đồ ăn / uống" v={money(billBreakdown(s.total_amount, s.items_total, s.discount).items)} />
-          {s.discount ? <KV k={`Giảm giá (${s.promo_code ?? 'khuyến mãi'})`} v={`− ${money(s.discount)}`} /> : null}
+          {s.discount ? <KV k={`Giảm giá${s.promo_code ? ` (${s.promo_code})` : ''}${s.points_used ? ` · dùng ${s.points_used} điểm` : ''}`} v={`− ${money(s.discount)}`} /> : null}
           <KV k="Tổng cộng" v={money(s.total_amount)} bold />
           <KV k="Đã đặt cọc" v={money(s.deposit_paid)} />
           {s.amount_due ? <KV k="Khách cần trả" v={money(s.amount_due)} bold /> : null}
@@ -239,15 +241,25 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
               loading={busy}
               onPress={() =>
                 run(async () => {
-                  setPreview(await get<BillPreview>(`/stays/${route.params.id}/bill${promo.trim() ? `?promo_code=${encodeURIComponent(promo.trim())}` : ''}`));
+                  const qs = [promo.trim() ? `promo_code=${encodeURIComponent(promo.trim())}` : '', usePoints ? 'use_points=true' : ''].filter(Boolean).join('&');
+                  const pv = await get<BillPreview>(`/stays/${route.params.id}/bill${qs ? `?${qs}` : ''}`);
+                  setPreview(pv);
+                  setPointsBalance(pv.points_balance);
                 })
               }
             />
+            {pointsBalance ? (
+              <Chip
+                label={`Dùng điểm (khách có ${pointsBalance} điểm ≈ ${money(pointsToVnd(pointsBalance))})`}
+                active={usePoints}
+                onPress={() => { setUsePoints(v => !v); setPreview(null); }}
+              />
+            ) : null}
             {preview ? (
               <>
                 <KV k="Tiền giờ hát (tạm tính)" v={money(preview.room)} />
                 <KV k="Tiền đồ ăn / uống" v={money(preview.items)} />
-                {preview.discount ? <KV k="Giảm giá" v={`− ${money(preview.discount)}`} /> : null}
+                {preview.discount ? <KV k={preview.points_used ? `Giảm giá (gồm ${preview.points_used} điểm)` : 'Giảm giá'} v={`− ${money(preview.discount)}`} /> : null}
                 <KV k="Tạm tính phải trả" v={money(preview.payable)} bold />
                 {preview.promo_error ? <T color={colors.danger}>{preview.promo_error}</T> : null}
               </>
@@ -259,7 +271,7 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
             loading={busy}
             onPress={() =>
               confirm('Check-out?', 'Kết thúc phiên hát và tính tiền theo thời gian thực tế (tối thiểu 1 giờ).', () =>
-                act('check-out', promo.trim() ? { promo_code: promo.trim() } : undefined),
+                act('check-out', { ...(promo.trim() ? { promo_code: promo.trim() } : {}), use_points: usePoints }),
               )
             }
           />

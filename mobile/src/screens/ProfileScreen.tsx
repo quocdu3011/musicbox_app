@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useAuth } from '../AuthContext';
 import { patch, post } from '../api';
-import type { User } from '../types';
-import { Button, Card, Field, H, KV, Screen, T, confirm, useAction } from '../ui';
-import { ROLE_LABEL } from '../format';
+import type { LoyaltyView, User } from '../types';
+import { Button, Card, Field, H, KV, Row, Screen, T, confirm, useAction, useGet } from '../ui';
+import { ROLE_LABEL, fmtDateTime, money, pointsToVnd } from '../format';
 import { colors } from '../theme';
 
 export function ProfileScreen() {
@@ -14,6 +14,7 @@ export function ProfileScreen() {
   const [oldPw, setOldPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
+  const loyalty = useGet<LoyaltyView>(user?.role === 'customer' ? '/loyalty/me?limit=10' : null);
 
   if (!user) {
     return null;
@@ -25,6 +26,24 @@ export function ProfileScreen() {
         <T muted>{user.email}</T>
         <KV k="Vai trò" v={ROLE_LABEL[user.role]} />
       </Card>
+
+      {user.role === 'customer' && loyalty.data ? (
+        <>
+          <H>Điểm thân thiết</H>
+          <Card>
+            <T bold size={22} color={colors.primary}>{loyalty.data.balance} điểm</T>
+            <T muted size={12}>
+              ≈ {money(pointsToVnd(loyalty.data.balance, loyalty.data.rules.point_value_vnd))} · Tích 1 điểm cho mỗi {money(loyalty.data.rules.earn_per_vnd)} hóa đơn; dùng tối đa {Math.round(loyalty.data.rules.max_share * 100)}% hóa đơn khi thanh toán.
+            </T>
+            {loyalty.data.history.map(h => (
+              <Row key={h.id} style={{ justifyContent: 'space-between' }}>
+                <T muted size={12}>{h.reason === 'earn' ? 'Tích điểm' : 'Dùng điểm'} · {fmtDateTime(h.created_at)}</T>
+                <T bold color={h.delta > 0 ? colors.success : colors.danger}>{h.delta > 0 ? `+${h.delta}` : h.delta}</T>
+              </Row>
+            ))}
+          </Card>
+        </>
+      ) : null}
 
       <H>Thông tin cá nhân</H>
       <Card>

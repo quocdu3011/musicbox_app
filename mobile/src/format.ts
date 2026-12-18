@@ -134,3 +134,6 @@ export const EXPENSE_LABEL: Record<string, string> = {
   maintenance: 'Bảo trì',
   other: 'Khác',
 };
+
+/** Điểm đổi ra tiền theo quy tắc của server (1 điểm = point_value_vnd đồng). */
+export const pointsToVnd = (points: number, pointValue = 100) => points * pointValue;

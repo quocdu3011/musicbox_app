@@ -64,3 +64,11 @@ describe('billBreakdown với giảm giá', () => {
     expect(billBreakdown(0, 90000, 90000).room).toBe(0);
   });
 });
+
+import { pointsToVnd } from '../src/format';
+
+test('pointsToVnd: 1 điểm = 100đ mặc định, theo quy tắc server nếu khác', () => {
+  expect(pointsToVnd(25)).toBe(2500);
+  expect(pointsToVnd(25, 200)).toBe(5000);
+  expect(pointsToVnd(0)).toBe(0);
+});

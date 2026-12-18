@@ -90,6 +90,7 @@ export interface Stay {
   items_total?: number;
   discount?: number;
   promo_code?: string | null;
+  points_used?: number;
 }
 
 export interface StayItem {
@@ -173,4 +174,12 @@ export interface BillPreview {
   discount: number;
   payable: number;
   promo_error: string | null;
+  points_balance: number | null;
+  points_used: number;
+}
+
+export interface LoyaltyView {
+  balance: number;
+  rules: { earn_per_vnd: number; point_value_vnd: number; max_share: number };
+  history: { id: string; delta: number; reason: 'earn' | 'redeem'; stay_id: string | null; created_at: string }[];
 }
