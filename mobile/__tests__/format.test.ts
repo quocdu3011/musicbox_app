@@ -19,3 +19,16 @@ test('vnToIso chuyển giờ VN sang UTC', () => {
 test('isoDateVn trả về định dạng YYYY-MM-DD', () => {
   expect(isoDateVn(0)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 });
+
+import { billBreakdown } from '../src/format';
+
+describe('billBreakdown', () => {
+  test('tách tiền giờ và tiền món từ tổng gộp', () => {
+    expect(billBreakdown(250000, 70000)).toEqual({ room: 180000, items: 70000, total: 250000 });
+  });
+  test('không có món hoặc thiếu dữ liệu thì tiền món bằng 0, tiền giờ không âm', () => {
+    expect(billBreakdown(180000, undefined)).toEqual({ room: 180000, items: 0, total: 180000 });
+    expect(billBreakdown(null, null)).toEqual({ room: 0, items: 0, total: 0 });
+    expect(billBreakdown(50000, 90000).room).toBe(0);
+  });
+});

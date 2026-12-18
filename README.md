@@ -38,6 +38,8 @@ Tài khoản demo (chỉ dùng khi phát triển):
 | | `POST /rooms`, `/rooms/types`, `/rooms/price-rules`, `PATCH /rooms/types/:id`, `DELETE /rooms/price-rules/:id` | quản lý |
 | Đặt phòng | `POST /bookings`, `GET /bookings`, `GET /bookings/:id`, `POST /bookings/:id/pay-deposit`, `POST /bookings/:id/cancel` | khách (của mình) / nhân viên+ |
 | Vận hành | `POST /stays/check-in/:bookingId`, `/stays/walk-in`, `/stays/:id/extend`, `/stays/:id/change-room`, `/stays/:id/check-out`, `/stays/:id/pay`, `GET /stays` | nhân viên+ |
+| Thực đơn | `GET /menu` (nhân viên+), `POST /menu`, `PATCH /menu/:id` (quản lý) | xem: nhân viên+ |
+| Gọi món | `POST /stays/:id/items`, `DELETE /stays/:id/items/:itemId` (hủy dòng, hoàn kho) | nhân viên+ |
 | Thanh toán | `GET /payments`, `POST /payments/:id/refund` | đăng nhập / quản lý |
 | Ca làm | `POST /shifts/open`, `/shifts/close`, `GET /shifts`, `POST /shifts`, `DELETE /shifts/:id` | nhân viên+ / quản lý xếp ca |
 | Báo cáo | `GET /reports/summary`, `/reports/revenue`, `/reports/by-room`, `/reports/by-staff`, `/reports/occupancy` | quản lý |
@@ -62,5 +64,11 @@ xoay vòng refresh token (dùng lại token cũ sẽ thu hồi mọi phiên), ch
 Biến môi trường: `JWT_SECRET` (bắt buộc khi `NODE_ENV=production`), `CORS_ORIGINS` (danh sách origin, phân tách bằng dấu phẩy),
 `TRUST_PROXY` (chỉ đặt khi chạy sau reverse proxy, để `req.ip` đúng), `DB_FILE`, `PORT`.
 
+Cũng đã có: tự hủy đơn chờ cọc quá 15 phút và đơn no-show (quá giờ 30 phút, mất cọc); nhập lại mật khẩu cho hoàn tiền, tạo/khóa tài khoản, đổi vai trò, ép hoàn cọc;
+phiên đăng nhập trên máy lưu trong Android Keystore; HTTPS bắt buộc ở production (`TLS_KEY` + `TLS_CERT`, hoặc `TRUST_PROXY` khi sau reverse proxy);
+SSL pinning phía Android (cấu hình theo [mobile/PINNING.md](mobile/PINNING.md), mặc định tắt).
+
+Hóa đơn gộp: tiền giờ + đồ ăn/uống gọi trong phiên; khi check-out `total_amount` là tổng hai khoản, trừ cọc như cũ.
+
 Chưa có (làm ở Giai đoạn 6): JWT ES256, nonce/timestamp chống replay,
-ký ECDSA hóa đơn, mã hóa cột nhạy cảm, helmet/CORS chặt, SSL pinning và các biện pháp phía thiết bị.
+ký ECDSA hóa đơn, mã hóa cột nhạy cảm, helmet/CORS chặt, chống root/giả mạo ứng dụng.

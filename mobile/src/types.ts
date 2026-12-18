@@ -86,6 +86,26 @@ export interface Stay {
   amount_due: number | null;
   refund_due: number | null;
   paid: number;
+  items?: StayItem[];
+  items_total?: number;
+}
+
+export interface StayItem {
+  id: string;
+  menu_item_id: string;
+  name: string;
+  unit_price: number;
+  qty: number;
+  voided: number;
+}
+
+export interface MenuItem {
+  id: string;
+  name: string;
+  category: 'drink' | 'food' | 'other';
+  price: number;
+  stock: number | null;
+  active: boolean;
 }
 
 export interface Shift {

@@ -96,3 +96,9 @@ export const KIND_LABEL: Record<string, string> = {
   final: 'Thanh toán',
   refund: 'Hoàn tiền',
 };
+
+/** Tách hóa đơn đã check-out thành tiền giờ và tiền đồ ăn/uống (total_amount đã gộp cả hai). */
+export function billBreakdown(total: number | null | undefined, itemsTotal: number | null | undefined) {
+  const items = itemsTotal ?? 0;
+  return { room: Math.max((total ?? 0) - items, 0), items, total: total ?? 0 };
+}

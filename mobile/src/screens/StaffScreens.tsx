@@ -3,11 +3,11 @@ import { Alert, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation';
-import type { Room, Shift, Stay } from '../types';
-import { patch, post } from '../api';
+import type { MenuItem, Room, Shift, Stay } from '../types';
+import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet } from '../ui';
-import { ROOM_STATUS, fmtDateTime, fmtTime, money } from '../format';
+import { ROOM_STATUS, billBreakdown, fmtDateTime, fmtTime, money } from '../format';
 import { colors, statusColor } from '../theme';
 
 export function RoomBoardScreen() {
@@ -111,6 +111,8 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
   const { busy, run } = useAction();
   const { data, error, reload } = useGet<{ stay: Stay }>(`/stays/${route.params.id}`);
   const [showRooms, setShowRooms] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const menuQ = useGet<{ items: MenuItem[] }>(showMenu ? '/menu' : null);
   const boardQ = useGet<{ rooms: Room[] }>(showRooms ? '/rooms/board' : null);
   const s = data?.stay;
 
@@ -143,9 +145,52 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
         {done ? <KV k="Ra lúc" v={fmtDateTime(s.checkout_at)} /> : null}
       </Card>
 
+      <H>Đồ ăn / uống</H>
+      <Card>
+        {s.items?.filter(i => !i.voided).length ? (
+          s.items.filter(i => !i.voided).map(i => (
+            <Row key={i.id} style={{ justifyContent: 'space-between' }}>
+              <T style={{ flex: 1 }}>{i.qty} × {i.name}</T>
+              <T bold>{money(i.unit_price * i.qty)}</T>
+              {!done ? (
+                <Button
+                  title="Hủy"
+                  variant="ghost"
+                  onPress={() => confirm('Hủy món?', `${i.qty} × ${i.name}`, () => run(async () => { await del(`/stays/${route.params.id}/items/${i.id}`); await reload(); }), true)}
+                />
+              ) : null}
+            </Row>
+          ))
+        ) : (
+          <T muted>Chưa gọi món nào</T>
+        )}
+        <KV k="Tiền đồ ăn / uống" v={money(s.items_total ?? 0)} bold />
+        {!done ? <Button title={showMenu ? 'Đóng thực đơn' : 'Thêm món'} variant="secondary" onPress={() => setShowMenu(v => !v)} /> : null}
+        {!done && showMenu ? (
+          <>
+            {menuQ.data?.items.filter(m => m.active).map(m => {
+              const out = m.stock !== null && m.stock <= 0;
+              return (
+                <Button
+                  key={m.id}
+                  title={`${m.name} · ${money(m.price)}${m.stock !== null ? ` (còn ${m.stock})` : ''}`}
+                  variant="ghost"
+                  disabled={out}
+                  loading={busy}
+                  onPress={() => act('items', { menu_item_id: m.id, qty: 1 })}
+                />
+              );
+            })}
+            {menuQ.data && menuQ.data.items.filter(m => m.active).length === 0 ? <T muted>Thực đơn trống</T> : null}
+          </>
+        ) : null}
+      </Card>
+
       {done ? (
         <Card>
-          <KV k="Tổng tiền giờ hát" v={money(s.total_amount)} bold />
+          <KV k="Tiền giờ hát" v={money(billBreakdown(s.total_amount, s.items_total).room)} />
+          <KV k="Tiền đồ ăn / uống" v={money(billBreakdown(s.total_amount, s.items_total).items)} />
+          <KV k="Tổng cộng" v={money(s.total_amount)} bold />
           <KV k="Đã đặt cọc" v={money(s.deposit_paid)} />
           {s.amount_due ? <KV k="Khách cần trả" v={money(s.amount_due)} bold /> : null}
           {s.refund_due ? <KV k="Hoàn lại cho khách" v={money(s.refund_due)} bold /> : null}

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
-import type { AuditLog, RoomType, Shift, User } from '../types';
+import type { AuditLog, MenuItem, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
@@ -101,7 +101,7 @@ export function DashboardScreen() {
   );
 }
 
-type Tab = 'users' | 'rooms' | 'shifts' | 'prices' | 'audit';
+type Tab = 'users' | 'rooms' | 'menu' | 'shifts' | 'prices' | 'audit';
 
 export function AdminScreen() {
   const [tab, setTab] = useState<Tab>('users');
@@ -110,12 +110,14 @@ export function AdminScreen() {
       <Row style={{ flexWrap: 'wrap' }}>
         <Chip label="Nhân sự" active={tab === 'users'} onPress={() => setTab('users')} />
         <Chip label="Phòng" active={tab === 'rooms'} onPress={() => setTab('rooms')} />
+        <Chip label="Thực đơn" active={tab === 'menu'} onPress={() => setTab('menu')} />
         <Chip label="Xếp ca" active={tab === 'shifts'} onPress={() => setTab('shifts')} />
         <Chip label="Giá phòng" active={tab === 'prices'} onPress={() => setTab('prices')} />
         <Chip label="Nhật ký" active={tab === 'audit'} onPress={() => setTab('audit')} />
       </Row>
       {tab === 'users' ? <UsersTab /> : null}
       {tab === 'rooms' ? <RoomsTab /> : null}
+      {tab === 'menu' ? <MenuTab /> : null}
       {tab === 'shifts' ? <ShiftsTab /> : null}
       {tab === 'prices' ? <PricesTab /> : null}
       {tab === 'audit' ? <AuditTab /> : null}
@@ -262,6 +264,57 @@ function ShiftsTab() {
           {s.status === 'scheduled' ? (
             <Button title="Xóa ca" variant="ghost" onPress={() => confirm('Xóa ca?', '', () => run(async () => { await del(`/shifts/${s.id}`); await shifts.reload(); }), true)} />
           ) : null}
+        </Card>
+      ))}
+    </>
+  );
+}
+
+function MenuTab() {
+  const { busy, run } = useAction();
+  const { data, error, reload } = useGet<{ items: MenuItem[] }>('/menu');
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const [stock, setStock] = useState('');
+  const priceNum = Number(price);
+  const stockNum = stock.trim() === '' ? null : Number(stock);
+  const valid =
+    name.trim().length > 0 && Number.isInteger(priceNum) && priceNum >= 0 && price !== '' && (stockNum === null || (Number.isInteger(stockNum) && stockNum >= 0));
+  return (
+    <>
+      <H>Thêm món</H>
+      <Card>
+        <Field label="Tên món" value={name} onChangeText={setName} autoCapitalize="sentences" maxLength={80} />
+        <Field label="Giá (VND)" value={price} onChangeText={setPrice} keyboardType="number-pad" />
+        <Field label="Tồn kho (để trống nếu không theo dõi)" value={stock} onChangeText={setStock} keyboardType="number-pad" />
+        <Button
+          title="Thêm vào thực đơn"
+          loading={busy}
+          disabled={!valid}
+          onPress={() =>
+            run(async () => {
+              await post('/menu', { name: name.trim(), price: priceNum, stock: stockNum });
+              setName(''); setPrice(''); setStock('');
+              await reload();
+            }, 'Đã thêm món.')
+          }
+        />
+      </Card>
+      <H>Thực đơn ({data?.items.length ?? 0})</H>
+      {error ? <ErrorBox message={error} onRetry={reload} /> : null}
+      {data?.items.map(m => (
+        <Card key={m.id}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <View style={{ flex: 1 }}>
+              <T bold>{m.name}</T>
+              <T muted size={12}>{money(m.price)} · {m.stock === null ? 'không theo dõi kho' : `còn ${m.stock}`}</T>
+            </View>
+            <Button
+              variant={m.active ? 'secondary' : 'primary'}
+              title={m.active ? 'Ngừng bán' : 'Bán lại'}
+              onPress={() => run(async () => { await patch(`/menu/${m.id}`, { active: !m.active }); await reload(); })}
+            />
+          </Row>
         </Card>
       ))}
     </>
