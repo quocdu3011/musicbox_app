@@ -996,3 +996,107 @@ test('khuyến mãi: xem trước, %/cố định, trần theo hóa đơn, đi�
   // dữ liệu sai
   assert.equal((await call('POST', `/stays/${s6.id}/check-out`, { token: A.staff, body: { promo_code: '' } })).status, 400);
 });
+
+test('điểm thân thiết: tích điểm, dùng điểm (trần 50%, sau khuyến mãi), vãng lai, lỗi không ghi sổ, quyền xem', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const cust = (await call('POST', '/auth/login', { body: DEMO.customer })).body;
+  const custTok = cust.access_token;
+  const custId = cust.user.id;
+  const rooms = (await call('GET', '/rooms', { token: A.staff })).body.rooms;
+  const balance = () => d.prepare('SELECT COALESCE(SUM(delta),0) AS b FROM loyalty_ledger WHERE user_id = ?').get(custId).b;
+  const ledgerRows = () => d.prepare('SELECT COUNT(*) AS n FROM loyalty_ledger').get().n;
+  const customerStay = async (code) => {
+    const b = (await call('POST', '/bookings', {
+      token: custTok,
+      body: { room_id: rooms.find((r) => r.code === code).id, start_at: new Date(Date.now() + 10 * 60000).toISOString(), end_at: new Date(Date.now() + 70 * 60000).toISOString(), guests: 2 },
+    })).body.booking;
+    await call('POST', `/bookings/${b.id}/pay-deposit`, { token: custTok, body: {} });
+    const r = await call('POST', `/stays/check-in/${b.id}`, { token: A.staff });
+    assert.equal(r.status, 201);
+    return r.body.stay;
+  };
+  const preview = async (id, qs = '') => (await call('GET', `/stays/${id}/bill?${qs}`, { token: A.staff })).body;
+  await call('POST', '/promos', { token: A.manager, body: { code: 'P10', kind: 'percent', value: 10 } });
+
+  // 1) lần đầu: chưa có điểm để dùng; tích floor(total / 10.000)
+  const s1 = await customerStay('S01');
+  const p1 = await preview(s1.id, 'use_points=true');
+  assert.equal(p1.points_balance, 0);
+  assert.equal(p1.points_used, 0);
+  const c1 = (await call('POST', `/stays/${s1.id}/check-out`, { token: A.staff, body: { use_points: true } })).body.stay;
+  assert.equal(c1.points_used, 0);
+  assert.equal(balance(), Math.floor(c1.total_amount / 10000));
+  assert.ok(balance() > 0);
+  assert.equal(d.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND type = 'loyalty.update'").get(custId).n, 1);
+
+  // 2) số dư lớn: dùng điểm bị chặn ở 50% hóa đơn; ghi hai dòng sổ cái (đổi và tích)
+  d.prepare("INSERT INTO loyalty_ledger (id, user_id, delta, reason, created_at) VALUES ('seed-big', ?, 100000, 'earn', ?)").run(custId, new Date().toISOString());
+  const before2 = balance();
+  const s2 = await customerStay('S02');
+  const p2 = await preview(s2.id, 'use_points=true');
+  const cap2 = Math.floor(p2.gross / 2 / 100);
+  assert.equal(p2.points_used, cap2);
+  assert.equal(p2.discount, cap2 * 100);
+  assert.equal(p2.payable, p2.gross - cap2 * 100);
+  assert.equal((await preview(s2.id)).discount, 0); // không bật use_points thì không trừ
+  const c2 = (await call('POST', `/stays/${s2.id}/check-out`, { token: A.staff, body: { use_points: true } })).body.stay;
+  assert.equal(c2.points_used, cap2);
+  assert.equal(c2.discount, cap2 * 100);
+  assert.equal(c2.total_amount, p2.gross - cap2 * 100);
+  assert.ok(c2.total_amount >= p2.gross / 2 - 100); // không bao giờ giảm quá nửa
+  assert.equal(balance(), before2 - cap2 + Math.floor(c2.total_amount / 10000));
+
+  // 3) khuyến mãi trước, điểm sau: điểm tính trên phần còn lại
+  const s3 = await customerStay('S03');
+  const g3 = (await preview(s3.id)).gross;
+  const promo3 = Math.round((g3 * 0.1) / 1000) * 1000;
+  const cap3 = Math.floor((g3 - promo3) / 2 / 100);
+  const c3 = (await call('POST', `/stays/${s3.id}/check-out`, { token: A.staff, body: { promo_code: 'P10', use_points: true } })).body.stay;
+  assert.equal(c3.points_used, cap3);
+  assert.equal(c3.discount, promo3 + cap3 * 100);
+  assert.equal(c3.total_amount, g3 - promo3 - cap3 * 100);
+  assert.equal(c3.promo_code, 'P10');
+
+  // 4) số dư nhỏ hơn trần: chỉ dùng đúng số điểm đang có, số dư không âm
+  d.prepare("INSERT INTO loyalty_ledger (id, user_id, delta, reason, created_at) VALUES ('seed-drain', ?, ?, 'redeem', ?)").run(custId, -(balance() - 5), new Date().toISOString());
+  assert.equal(balance(), 5);
+  const s4 = await customerStay('M01');
+  const c4 = (await call('POST', `/stays/${s4.id}/check-out`, { token: A.staff, body: { use_points: true } })).body.stay;
+  assert.equal(c4.points_used, 5);
+  assert.equal(c4.discount, 500);
+  assert.equal(balance(), Math.floor(c4.total_amount / 10000));
+  assert.ok(balance() >= 0);
+
+  // 5) khách vãng lai (không tài khoản): use_points bị bỏ qua, không ghi sổ
+  const rowsBefore = ledgerRows();
+  const walk = (await call('POST', '/stays/walk-in', { token: A.staff, body: { room_id: rooms.find((r) => r.code === 'M02').id, planned_minutes: 60, guest_name: 'Vãng lai', guests: 2 } })).body.stay;
+  assert.equal((await preview(walk.id, 'use_points=true')).points_balance, null);
+  const cw = (await call('POST', `/stays/${walk.id}/check-out`, { token: A.staff, body: { use_points: true } })).body.stay;
+  assert.equal(cw.points_used, 0);
+  assert.equal(cw.discount, 0);
+  assert.equal(ledgerRows(), rowsBefore);
+
+  // 6) check-out lỗi (mã sai) kèm use_points: không đổi gì, không ghi sổ
+  const s5 = await customerStay('M03');
+  const balBefore = balance();
+  const rows6 = ledgerRows();
+  assert.equal((await call('POST', `/stays/${s5.id}/check-out`, { token: A.staff, body: { promo_code: 'KHONGCO', use_points: true } })).status, 409);
+  assert.equal(d.prepare('SELECT status FROM stays WHERE id = ?').get(s5.id).status, 'active');
+  assert.equal(ledgerRows(), rows6);
+  assert.equal(balance(), balBefore);
+
+  // 7) xem điểm: khách xem của mình; quản lý xem của khách; người khác bị chặn; không có API ghi
+  const me = (await call('GET', '/loyalty/me', { token: custTok })).body;
+  assert.equal(me.balance, balance());
+  assert.equal(me.history.reduce((a, x) => a + x.delta, 0), balance());
+  assert.ok(me.history.every((x) => ['earn', 'redeem'].includes(x.reason)));
+  assert.equal((await call('GET', `/loyalty/${custId}`, { token: A.manager })).body.balance, balance());
+  assert.equal((await call('GET', `/loyalty/${custId}`, { token: A.staff })).status, 403);
+  const managerId = d.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.manager.email).id;
+  assert.equal((await call('GET', `/loyalty/${managerId}`, { token: custTok })).status, 403); // khách không xem điểm người khác
+  assert.equal((await call('GET', `/loyalty/${crypto.randomUUID()}`, { token: A.manager })).status, 404);
+  assert.equal((await call('GET', '/loyalty/abc', { token: A.manager })).status, 400);
+  for (const m of ['POST', 'PATCH', 'DELETE', 'PUT']) assert.equal((await call(m, '/loyalty/me', { token: A.manager, body: { delta: 999 } })).status, 404);
+});

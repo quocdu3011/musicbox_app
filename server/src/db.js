@@ -184,6 +184,17 @@ CREATE TABLE IF NOT EXISTS promo_codes (
   active INTEGER NOT NULL DEFAULT 1
 );
 
+-- Sổ cái điểm thân thiết: chỉ ghi thêm, không sửa/xóa. Số dư = SUM(delta).
+CREATE TABLE IF NOT EXISTS loyalty_ledger (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  delta INTEGER NOT NULL CHECK (delta != 0),
+  reason TEXT NOT NULL CHECK (reason IN ('earn','redeem')),
+  stay_id TEXT REFERENCES stays(id),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_loyalty_user ON loyalty_ledger(user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS login_ip_attempts (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,
@@ -217,6 +228,7 @@ export function openDb(file = process.env.DB_FILE || 'musicbox.db') {
   ensureColumn(db, 'stay_items', 'unit_cost', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'stays', 'discount', 'INTEGER NOT NULL DEFAULT 0'); // giảm giá khi check-out; total_amount là số phải trả sau giảm
   ensureColumn(db, 'stays', 'promo_code', 'TEXT');
+  ensureColumn(db, 'stays', 'points_used', 'INTEGER NOT NULL DEFAULT 0'); // điểm đã đổi; phần giảm của điểm nằm trong discount
   return db;
 }
 

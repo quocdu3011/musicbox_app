@@ -15,6 +15,7 @@ import menuRoutes from './routes/menu.js';
 import notificationRoutes from './routes/notifications.js';
 import expenseRoutes from './routes/expenses.js';
 import promoRoutes from './routes/promos.js';
+import loyaltyRoutes from './routes/loyalty.js';
 
 export function createApp(db) {
   const app = express();
@@ -43,6 +44,7 @@ export function createApp(db) {
   app.use('/bookings', auth, bookingRoutes(db));
   app.use('/payments', auth, paymentRoutes(db));
   app.use('/notifications', auth, notificationRoutes(db));
+  app.use('/loyalty', auth, loyaltyRoutes(db));
   app.use('/stays', auth, staff, stayRoutes(db));
   app.use('/shifts', auth, staff, shiftRoutes(db));
   app.use('/menu', auth, staff, menuRoutes(db, { manager }));

@@ -1,5 +1,6 @@
 import { uuid, nowIso, notFound, conflict } from './errors.js';
-import { PENDING_HOLD_MINUTES, NO_SHOW_GRACE_MINUTES, CLEANING_BUFFER_MINUTES, roundMoney } from './pricing.js';
+import { PENDING_HOLD_MINUTES, NO_SHOW_GRACE_MINUTES, CLEANING_BUFFER_MINUTES, roundMoney,
+  POINT_EARN_PER_VND, POINT_VALUE_VND, MAX_POINTS_SHARE } from './pricing.js';
 import { tx } from './db.js';
 import { audit } from './audit.js';
 
@@ -170,3 +171,15 @@ export function evaluatePromo(db, rawCode, gross, now = Date.now()) {
   const raw = p.kind === 'percent' ? roundMoney((gross * p.value) / 100) : p.value;
   return { promo: p, discount: Math.min(raw, gross) };
 }
+
+export const loyaltyBalance = (db, userId) =>
+  userId ? db.prepare('SELECT COALESCE(SUM(delta), 0) AS b FROM loyalty_ledger WHERE user_id = ?').get(userId).b : 0;
+
+/** Số điểm dùng được và phần giảm tương ứng cho hóa đơn `payable` (sau khuyến mãi): không quá số dư và không quá 50% hóa đơn. */
+export function planPoints(balance, payable) {
+  const cap = Math.floor((payable * MAX_POINTS_SHARE) / POINT_VALUE_VND);
+  const used = Math.max(Math.min(balance, cap), 0);
+  return { used, discount: used * POINT_VALUE_VND };
+}
+
+export const pointsEarned = (total) => Math.floor(total / POINT_EARN_PER_VND);

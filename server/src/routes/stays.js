@@ -4,7 +4,8 @@ import { badRequest, conflict, notFound, uuid, nowIso, parse } from '../errors.j
 import { audit } from '../audit.js';
 import { tx } from '../db.js';
 import { computeAmount, MIN_BILL_MINUTES, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES } from '../pricing.js';
-import { getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld, evaluatePromo } from '../services.js';
+import { getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld, evaluatePromo,
+  loyaltyBalance, planPoints, pointsEarned, notify } from '../services.js';
 
 // Nghiệp vụ vận hành phòng. Mount kèm requireRole('staff','manager') ở app.js.
 export default function stayRoutes(db) {
@@ -180,50 +181,69 @@ export default function stayRoutes(db) {
   };
   const promoSchema = z.string().min(1).max(30);
 
-  // Xem trước hóa đơn nếu check-out ngay bây giờ, có thể kèm mã khuyến mãi (không ghi gì).
+  // Xem trước hóa đơn nếu check-out ngay bây giờ, có thể kèm mã khuyến mãi và dùng điểm (không ghi gì).
   r.get('/:id/bill', (req, res) => {
-    const q = parse(z.object({ promo_code: promoSchema.optional() }), req.query);
+    const q = parse(z.object({ promo_code: promoSchema.optional(), use_points: z.enum(['true', 'false']).default('false') }), req.query);
     const s = getStay(req.params.id);
     if (s.status !== 'active') throw conflict('Phiên hát đã kết thúc');
     const bill = billFor(s, Date.now());
-    let discount = 0;
+    let promoDiscount = 0;
     let promo_error = null;
     if (q.promo_code) {
       try {
-        discount = evaluatePromo(db, q.promo_code, bill.gross).discount;
+        promoDiscount = evaluatePromo(db, q.promo_code, bill.gross).discount;
       } catch (e) {
         promo_error = e.message;
       }
     }
-    res.json({ ...bill, discount, payable: bill.gross - discount, promo_error });
+    const owner = db.prepare('SELECT user_id FROM bookings WHERE id = ?').get(s.booking_id).user_id;
+    const balance = owner ? loyaltyBalance(db, owner) : null; // null: khách vãng lai, không có điểm
+    const pts = q.use_points === 'true' && balance ? planPoints(balance, bill.gross - promoDiscount) : { used: 0, discount: 0 };
+    const discount = promoDiscount + pts.discount;
+    res.json({ ...bill, discount, payable: bill.gross - discount, promo_error, points_balance: balance, points_used: pts.used });
   });
 
   // Check-out: tính tiền theo thời gian thực tế, áp mã (nếu có), trừ cọc
   r.post('/:id/check-out', (req, res) => {
-    const body = parse(z.object({ promo_code: promoSchema.optional() }), req.body ?? {});
+    const body = parse(z.object({ promo_code: promoSchema.optional(), use_points: z.boolean().default(false) }), req.body ?? {});
     const s = getStay(req.params.id);
     if (s.status !== 'active') throw conflict('Phiên hát đã kết thúc');
     const out = new Date();
     const bill = billFor(s, out.getTime());
     const held = depositHeld(db, s.booking_id);
+    const owner = db.prepare('SELECT user_id FROM bookings WHERE id = ?').get(s.booking_id).user_id;
     const result = tx(db, () => {
       // Đánh giá mã trong transaction: mã sai thì không check-out và không tăng used_count.
       const applied = body.promo_code ? evaluatePromo(db, body.promo_code, bill.gross) : null;
-      const discount = applied?.discount ?? 0;
+      const promoDiscount = applied?.discount ?? 0;
+      // Dùng điểm sau khuyến mãi (chỉ khách có tài khoản). Số dư đọc trong transaction nên không dùng quá số có.
+      const pts = body.use_points && owner ? planPoints(loyaltyBalance(db, owner), bill.gross - promoDiscount) : { used: 0, discount: 0 };
+      const discount = promoDiscount + pts.discount;
       const total = bill.gross - discount; // số phải trả sau giảm
       const due = Math.max(total - held, 0);
       const refund = Math.max(held - total, 0);
       db.prepare(
         `UPDATE stays SET status = 'completed', checkout_at = ?, total_amount = ?, deposit_paid = ?,
-           amount_due = ?, refund_due = ?, paid = ?, discount = ?, promo_code = ? WHERE id = ?`,
-      ).run(out.toISOString(), total, held, due, refund, due === 0 && refund === 0 ? 1 : 0, discount, applied?.promo.code ?? null, s.id);
+           amount_due = ?, refund_due = ?, paid = ?, discount = ?, promo_code = ?, points_used = ? WHERE id = ?`,
+      ).run(out.toISOString(), total, held, due, refund, due === 0 && refund === 0 ? 1 : 0, discount, applied?.promo.code ?? null, pts.used, s.id);
       if (applied) db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').run(applied.promo.id);
+      const earned = owner ? pointsEarned(total) : 0;
+      const ledger = db.prepare('INSERT INTO loyalty_ledger (id, user_id, delta, reason, stay_id, created_at) VALUES (?,?,?,?,?,?)');
+      if (pts.used > 0) ledger.run(uuid(), owner, -pts.used, 'redeem', s.id, nowIso());
+      if (earned > 0) ledger.run(uuid(), owner, earned, 'earn', s.id, nowIso());
       db.prepare("UPDATE bookings SET status = 'completed' WHERE id = ?").run(s.booking_id);
       db.prepare("UPDATE rooms SET status = 'cleaning' WHERE id = ?").run(s.room_id);
-      return { total, discount, due, refund, code: applied?.promo.code ?? null };
+      return { total, discount, due, refund, code: applied?.promo.code ?? null, pointsUsed: pts.used, earned };
     });
+    if (owner && (result.earned > 0 || result.pointsUsed > 0)) {
+      notify(db, owner, {
+        type: 'loyalty.update', title: 'Điểm thân thiết',
+        body: `${result.pointsUsed ? `Bạn đã dùng ${result.pointsUsed} điểm. ` : ''}${result.earned ? `Bạn nhận thêm ${result.earned} điểm. ` : ''}Số dư: ${loyaltyBalance(db, owner)} điểm.`,
+        entity: 'stay', entityId: s.id, dedupe: `loyalty:${s.id}`,
+      });
+    }
     audit(db, req, 'stay.check_out', 'stay', s.id, {
-      total: result.total, room_amount: bill.room, items_total: s.items_total, discount: result.discount, promo_code: result.code,
+      total: result.total, room_amount: bill.room, items_total: s.items_total, discount: result.discount, promo_code: result.code, points_used: result.pointsUsed, points_earned: result.earned,
       deposit_held: held, due: result.due, refund: result.refund,
     });
     res.json({ stay: getStay(s.id) });
