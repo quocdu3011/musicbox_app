@@ -5,6 +5,7 @@ import {
 } from '../auth.js';
 import { badRequest, conflict, unauthorized, tooMany, uuid, nowIso, parse } from '../errors.js';
 import { audit } from '../audit.js';
+import { tx } from '../db.js';
 import { ipGuard, ipFail } from '../ratelimit.js';
 
 const MAX_LOGIN_FAILS = 5;
@@ -96,10 +97,21 @@ export default function authRoutes(db) {
   r.post('/refresh', (req, res) => {
     const b = parse(z.object({ refresh_token: z.string().min(10) }), req.body);
     const row = db.prepare('SELECT * FROM refresh_tokens WHERE token_hash = ?').get(sha256(b.refresh_token));
-    if (!row || row.revoked || row.expires_at < nowIso()) throw unauthorized('Refresh token không hợp lệ');
+    if (!row || row.expires_at < nowIso()) throw unauthorized('Refresh token không hợp lệ');
+    if (row.revoked) {
+      // Token đã xoay/đăng xuất mà vẫn bị dùng lại: coi như bị đánh cắp, thu hồi mọi phiên của user.
+      db.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?').run(row.user_id);
+      audit(db, { user: { id: row.user_id }, ip: req.ip }, 'auth.refresh_reuse', 'user', row.user_id);
+      throw unauthorized('Refresh token không hợp lệ');
+    }
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(row.user_id);
     if (!user || !user.active) throw unauthorized('Tài khoản không khả dụng');
-    res.json({ access_token: signAccess(user) });
+    // Xoay vòng: mỗi token chỉ dùng một lần.
+    const refresh_token = tx(db, () => {
+      db.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE id = ?').run(row.id);
+      return issueRefresh(db, user.id);
+    });
+    res.json({ access_token: signAccess(user), refresh_token });
   });
 
   r.post('/logout', (req, res) => {

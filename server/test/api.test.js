@@ -320,3 +320,15 @@ test('nhân viên đặt hộ với user_id không tồn tại hoặc không ph�
   const staffId = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.staff.email).id;
   assert.equal((await api('POST', '/bookings', { token: tok.staff, body: { ...base_, user_id: staffId } })).status, 400);
 });
+
+test('refresh token xoay vòng: dùng lại token cũ thì 401 và thu hồi mọi phiên của user', async () => {
+  const l = (await api('POST', '/auth/login', { body: DEMO.customer })).body;
+  const r1 = await api('POST', '/auth/refresh', { body: { refresh_token: l.refresh_token } });
+  assert.equal(r1.status, 200);
+  assert.notEqual(r1.body.refresh_token, l.refresh_token);
+  const r2 = await api('POST', '/auth/refresh', { body: { refresh_token: r1.body.refresh_token } });
+  assert.equal(r2.status, 200); // token mới dùng được
+  // token đầu tiên đã xoay, dùng lại bị từ chối và kéo theo mọi token còn lại của user
+  assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: l.refresh_token } })).status, 401);
+  assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: r2.body.refresh_token } })).status, 401);
+});

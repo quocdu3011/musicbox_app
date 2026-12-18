@@ -48,7 +48,18 @@ async function rawFetch(method: string, path: string, body?: unknown): Promise<R
   }
 }
 
-async function tryRefresh(): Promise<boolean> {
+// Refresh token xoay vòng (dùng một lần): chỉ cho một yêu cầu refresh chạy tại một thời điểm,
+// nếu không yêu cầu thứ hai sẽ gửi token đã bị thu hồi và server sẽ hủy cả phiên.
+let refreshing: Promise<boolean> | null = null;
+
+function tryRefresh(): Promise<boolean> {
+  refreshing ??= doRefresh().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+async function doRefresh(): Promise<boolean> {
   if (!session) {
     return false;
   }
@@ -57,8 +68,8 @@ async function tryRefresh(): Promise<boolean> {
     if (!res.ok) {
       return false;
     }
-    const data = (await res.json()) as { access_token: string };
-    session = { ...session, access_token: data.access_token };
+    const data = (await res.json()) as { access_token: string; refresh_token: string };
+    session = { ...session, access_token: data.access_token, refresh_token: data.refresh_token };
     await saveSession(session);
     return true;
   } catch {
