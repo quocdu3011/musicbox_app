@@ -1,6 +1,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import https from 'node:https';
+import net from 'node:net';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { seed, DEMO } from '../src/seed.js';
@@ -485,4 +490,45 @@ test('xác nhận lại mật khẩu cho thao tác nhạy cảm: thiếu/sai th�
   // sai mật khẩu bị tính vào giới hạn IP
   assert.ok(db.prepare('SELECT SUM(fails) AS n FROM login_ip_attempts').get().n >= 8);
   db.prepare('DELETE FROM login_ip_attempts').run();
+});
+
+test('production không có HTTPS (TLS hoặc proxy) thì không khởi động', () => {
+  const env = { ...process.env, NODE_ENV: 'production', JWT_SECRET: 'x'.repeat(32), DB_FILE: ':memory:' };
+  delete env.TLS_KEY; delete env.TLS_CERT; delete env.TRUST_PROXY;
+  const r = spawnSync(process.execPath, ['src/index.js'], { env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /HTTPS/);
+});
+
+test('server chạy TLS thật: https phục vụ được, trả HSTS, từ chối kết nối không tin cậy', async (t) => {
+  if (spawnSync('openssl', ['version']).status !== 0) return t.skip('không có openssl');
+  const dir = mkdtempSync(join(tmpdir(), 'mb-tls-'));
+  const key = join(dir, 'k.pem');
+  const crt = join(dir, 'c.pem');
+  const gen = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', crt, '-days', '1',
+    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1']);
+  assert.equal(gen.status, 0);
+  const port = await new Promise((res) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
+  const child = spawn(process.execPath, ['src/index.js'], {
+    env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: 'y'.repeat(32), DB_FILE: ':memory:', PORT: String(port), TLS_KEY: key, TLS_CERT: crt },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  t.after(() => { child.kill(); rmSync(dir, { recursive: true, force: true }); });
+  await new Promise((res, rej) => {
+    child.stdout.on('data', (d) => /https:\/\//.test(String(d)) && res());
+    child.stderr.on('data', (d) => rej(new Error(String(d))));
+    child.once('exit', (c) => rej(new Error(`thoát sớm: ${c}`)));
+  });
+  const get = (opts) => new Promise((res, rej) => {
+    https.get({ host: '127.0.0.1', port, path: '/health', ...opts }, (r) => {
+      let b = ''; r.on('data', (d) => (b += d)); r.on('end', () => res({ status: r.statusCode, headers: r.headers, body: b }));
+    }).on('error', rej);
+  });
+  const ok = await get({ ca: readFileSync(crt), servername: 'localhost' });
+  assert.equal(ok.status, 200);
+  assert.match(ok.headers['strict-transport-security'], /max-age=/);
+  // không có CA tin cậy (như điện thoại gặp chứng chỉ giả) thì bắt tay TLS thất bại
+  await assert.rejects(get({ servername: 'localhost' }), /self[- ]signed|unable to verify/i);
+  // HTTP thuần vào cổng TLS không đọc được gì
+  await assert.rejects(fetch(`http://127.0.0.1:${port}/health`));
 });

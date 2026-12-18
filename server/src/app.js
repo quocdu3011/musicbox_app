@@ -22,6 +22,7 @@ export function createApp(db) {
   if (origins.length) app.use(cors({ origin: origins }));
   app.use((req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');
+    if (req.secure) res.set('Strict-Transport-Security', 'max-age=15552000'); // chỉ khi kết nối thực sự là HTTPS
     if (req.path.startsWith('/auth')) res.set('Cache-Control', 'no-store');
     next();
   });
