@@ -4,7 +4,7 @@ import { requireRole } from '../auth.js';
 import { badRequest, conflict, notFound, uuid, parse } from '../errors.js';
 import { audit } from '../audit.js';
 import { computeAmount, PENDING_HOLD_MINUTES } from '../pricing.js';
-import { getRules, isRoomFree } from '../services.js';
+import { getRules, isRoomFree, withBuffer } from '../services.js';
 
 const iso = z.string().datetime({ offset: true });
 
@@ -157,13 +157,19 @@ export default function roomRoutes(db) {
          FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id ORDER BY r.code`,
       )
       .all();
+    // Khoảng bận đã gồm đệm dọn phòng (kéo dài về hai phía) để lưới đặt phòng không cho chọn ô không đặt được.
+    const [from, to] = withBuffer(s, e);
     const busy = db
       .prepare(
         `SELECT room_id, start_at, end_at FROM bookings
          WHERE start_at < ? AND end_at > ?
            AND (status IN ('confirmed','checked_in') OR (status = 'pending' AND created_at > ?))`,
       )
-      .all(e, s, holdCutoff);
+      .all(to, from, holdCutoff)
+      .map((b) => {
+        const [start_at, end_at] = withBuffer(b.start_at, b.end_at);
+        return { room_id: b.room_id, start_at, end_at };
+      });
     res.json({
       rooms: rooms.map((x) => ({
         ...x,

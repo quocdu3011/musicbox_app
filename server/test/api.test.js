@@ -658,3 +658,44 @@ test('ngày lễ: quyền, kiểm tra ngày hợp lệ, trùng, và ảnh hưở
   assert.equal(await est(), before);
   assert.equal((await api('DELETE', `/rooms/holidays/${created.body.id}`, { token: tok.manager })).status, 404);
 });
+
+test('đệm dọn phòng 15 phút: đặt sát giờ bị chặn, đủ đệm thì được; gia hạn và lịch tuân theo đệm', async () => {
+  const room = (await api('GET', '/rooms', { token: tok.customer })).body.rooms.find((r) => r.code === 'S02');
+  const T = 60 * 150; // xa hiện tại để không đụng test khác
+  const t0 = Date.now(); // cố định gốc thời gian để các mốc không lệch vài mili-giây giữa các lần gọi
+  const at = (m) => new Date(t0 + m * 60000).toISOString();
+  const book = (startMin, endMin) => api('POST', '/bookings', {
+    token: tok.customer, body: { room_id: room.id, start_at: at(startMin), end_at: at(endMin), guests: 2 },
+  });
+  const first = await book(T, T + 60);
+  assert.equal(first.status, 201);
+  await api('POST', `/bookings/${first.body.booking.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
+  // đơn sau bắt đầu sát giờ kết thúc (0, 10 phút) bị chặn; 15 phút thì được
+  assert.equal((await book(T + 60, T + 120)).status, 409);
+  assert.equal((await book(T + 70, T + 130)).status, 409);
+  // đơn trước kết thúc sát giờ bắt đầu cũng bị chặn (đệm hai phía)
+  assert.equal((await book(T - 70, T - 10)).status, 409);
+  assert.equal((await book(T - 75, T - 15)).status, 201);
+  assert.equal((await book(T + 75, T + 135)).status, 201);
+  // lịch trả khoảng bận đã cộng đệm hai phía
+  const win = `start=${encodeURIComponent(at(T - 200))}&end=${encodeURIComponent(at(T + 300))}`;
+  const sched = (await api('GET', `/rooms/schedule?${win}`, { token: tok.customer })).body.rooms.find((r) => r.id === room.id);
+  const orig = db.prepare('SELECT start_at, end_at FROM bookings WHERE id = ?').get(first.body.booking.id);
+  const padded = sched.busy.find((b) => Date.parse(b.start_at) === Date.parse(orig.start_at) - 15 * 60000);
+  assert.ok(padded);
+  assert.equal(Date.parse(padded.end_at), Date.parse(orig.end_at) + 15 * 60000);
+});
+
+test('đệm dọn phòng: không gia hạn được lấn vào đệm của đơn kế tiếp', async () => {
+  const room = (await api('GET', '/rooms', { token: tok.staff })).body.rooms.find((r) => r.code === 'S03');
+  const stay = (await api('POST', '/stays/walk-in', { token: tok.staff, body: { room_id: room.id, planned_minutes: 60, guest_name: 'Gia hạn', guests: 2 } })).body.stay;
+  // đơn kế tiếp bắt đầu sau giờ kết thúc dự kiến 50 phút
+  const endMs = Date.parse(stay.end_at);
+  const next = await api('POST', '/bookings', {
+    token: tok.customer, body: { room_id: room.id, start_at: new Date(endMs + 50 * 60000).toISOString(), end_at: new Date(endMs + 110 * 60000).toISOString(), guests: 2 },
+  });
+  assert.equal(next.status, 201);
+  await api('POST', `/bookings/${next.body.booking.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
+  assert.equal((await api('POST', `/stays/${stay.id}/extend`, { token: tok.staff, body: { minutes: 30 } })).status, 200); // kết thúc cách đơn kế 20 phút, đủ đệm 15
+  assert.equal((await api('POST', `/stays/${stay.id}/extend`, { token: tok.staff, body: { minutes: 15 } })).status, 409); // lấn vào đệm
+});

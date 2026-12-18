@@ -1,5 +1,5 @@
 import { uuid, nowIso, notFound } from './errors.js';
-import { PENDING_HOLD_MINUTES, NO_SHOW_GRACE_MINUTES } from './pricing.js';
+import { PENDING_HOLD_MINUTES, NO_SHOW_GRACE_MINUTES, CLEANING_BUFFER_MINUTES } from './pricing.js';
 import { tx } from './db.js';
 import { audit } from './audit.js';
 
@@ -24,9 +24,16 @@ export function getBookingOr404(db, id) {
   return b;
 }
 
-/** Phòng có trống trong [startIso, endIso) không? (bỏ qua đơn excludeId). */
+/** Khoảng [startIso, endIso) cộng đệm dọn phòng hai đầu: hai ca phải cách nhau ít nhất CLEANING_BUFFER_MINUTES. */
+export function withBuffer(startIso, endIso) {
+  const buf = CLEANING_BUFFER_MINUTES * 60000;
+  return [new Date(Date.parse(startIso) - buf).toISOString(), new Date(Date.parse(endIso) + buf).toISOString()];
+}
+
+/** Phòng có trống trong [startIso, endIso) không? (có đệm dọn phòng; bỏ qua đơn excludeId). */
 export function isRoomFree(db, roomId, startIso, endIso, excludeId = null) {
   const holdCutoff = new Date(Date.now() - PENDING_HOLD_MINUTES * 60000).toISOString();
+  const [from, to] = withBuffer(startIso, endIso);
   const hit = db
     .prepare(
       `SELECT 1 FROM bookings
@@ -35,7 +42,7 @@ export function isRoomFree(db, roomId, startIso, endIso, excludeId = null) {
          AND (status IN ('confirmed','checked_in') OR (status = 'pending' AND created_at > ?))
        LIMIT 1`,
     )
-    .get(roomId, excludeId, endIso, startIso, holdCutoff);
+    .get(roomId, excludeId, to, from, holdCutoff);
   return !hit;
 }
 
