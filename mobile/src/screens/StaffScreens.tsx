@@ -3,15 +3,16 @@ import { View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation';
-import type { BillPreview, MenuItem, Room, Shift, Stay } from '../types';
-import { del, get, patch, post } from '../api';
+import type { Room, Shift, Stay } from '../types';
+import { patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import {
   Badge, BottomSheet, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, ListRow, ProgressBar, Row, Screen, SkeletonCards, Stepper, T,
   confirm, useAction, useGet, useNow,
 } from '../ui';
+export { StayDetailScreen } from './StayDetailScreen';
 import { Icon, IconName } from '../icons';
-import { ROOM_STATUS, billBreakdown, fmtDateTime, fmtRemaining, fmtTime, money, pointsToVnd, stayProgress } from '../format';
+import { ROOM_STATUS, fmtDateTime, fmtRemaining, fmtTime, money, stayProgress } from '../format';
 import { colors } from '../theme';
 import { space, statusColorOf, useTheme } from '../theme';
 
@@ -169,189 +170,6 @@ export function WalkInScreen({ route, navigation }: NativeStackScreenProps<RootS
           })
         }
       />
-    </Screen>
-  );
-}
-
-export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'StayDetail'>) {
-  const { busy, run } = useAction();
-  const { data, error, reload } = useGet<{ stay: Stay }>(`/stays/${route.params.id}`);
-  const [showRooms, setShowRooms] = useState(false);
-  const [showMenu, setShowMenu] = useState(false);
-  const [promo, setPromo] = useState('');
-  const [preview, setPreview] = useState<BillPreview | null>(null);
-  const [usePoints, setUsePoints] = useState(false);
-  const [pointsBalance, setPointsBalance] = useState<number | null>(null); // giữ riêng để chip dùng điểm không biến mất khi làm mới bản xem trước
-  const menuQ = useGet<{ items: MenuItem[] }>(showMenu ? '/menu' : null);
-  const boardQ = useGet<{ rooms: Room[] }>(showRooms ? '/rooms/board' : null);
-  const s = data?.stay;
-
-  const act = (path: string, body?: unknown) =>
-    run(async () => {
-      await post(`/stays/${route.params.id}/${path}`, body);
-      await reload();
-    });
-
-  if (error) {
-    return <Screen><ErrorBox message={error} onRetry={reload} /></Screen>;
-  }
-  if (!s) {
-    return <Screen><Empty text="Đang tải…" /></Screen>;
-  }
-  const done = s.status === 'completed';
-  return (
-    <Screen onRefresh={reload}>
-      <Card>
-        <Row style={{ justifyContent: 'space-between' }}>
-          <T bold size={22}>Phòng {s.room_code}</T>
-          <Badge text={done ? (s.paid ? 'Đã thanh toán' : 'Chờ thanh toán') : 'Đang hát'} color={done ? (s.paid ? colors.success : colors.warning) : colors.accent} />
-        </Row>
-        <T muted>{s.room_type} · {money(s.price_per_hour)}/giờ</T>
-        <View style={{ height: 8 }} />
-        <KV k="Khách" v={s.customer_name ?? '—'} />
-        <KV k="Số người" v={String(s.guests)} />
-        <KV k="Vào lúc" v={fmtDateTime(s.checkin_at)} />
-        <KV k="Dự kiến đến" v={fmtDateTime(s.end_at)} />
-        {done ? <KV k="Ra lúc" v={fmtDateTime(s.checkout_at)} /> : null}
-      </Card>
-
-      <H>Đồ ăn / uống</H>
-      <Card>
-        {s.items?.filter(i => !i.voided).length ? (
-          s.items.filter(i => !i.voided).map(i => (
-            <Row key={i.id} style={{ justifyContent: 'space-between' }}>
-              <T style={{ flex: 1 }}>{i.qty} × {i.name}</T>
-              <T bold>{money(i.unit_price * i.qty)}</T>
-              {!done ? (
-                <Button
-                  title="Hủy"
-                  variant="ghost"
-                  onPress={() => confirm('Hủy món?', `${i.qty} × ${i.name}`, () => run(async () => { await del(`/stays/${route.params.id}/items/${i.id}`); await reload(); }), true)}
-                />
-              ) : null}
-            </Row>
-          ))
-        ) : (
-          <T muted>Chưa gọi món nào</T>
-        )}
-        <KV k="Tiền đồ ăn / uống" v={money(s.items_total ?? 0)} bold />
-        {!done ? <Button title={showMenu ? 'Đóng thực đơn' : 'Thêm món'} variant="secondary" onPress={() => setShowMenu(v => !v)} /> : null}
-        {!done && showMenu ? (
-          <>
-            {menuQ.data?.items.filter(m => m.active).map(m => {
-              const out = m.stock !== null && m.stock <= 0;
-              return (
-                <Button
-                  key={m.id}
-                  title={`${m.name} · ${money(m.price)}${m.stock !== null ? ` (còn ${m.stock})` : ''}`}
-                  variant="ghost"
-                  disabled={out}
-                  loading={busy}
-                  onPress={() => act('items', { menu_item_id: m.id, qty: 1 })}
-                />
-              );
-            })}
-            {menuQ.data && menuQ.data.items.filter(m => m.active).length === 0 ? <T muted>Thực đơn trống</T> : null}
-          </>
-        ) : null}
-      </Card>
-
-      {done ? (
-        <Card>
-          <KV k="Tiền giờ hát" v={money(billBreakdown(s.total_amount, s.items_total, s.discount).room)} />
-          <KV k="Tiền đồ ăn / uống" v={money(billBreakdown(s.total_amount, s.items_total, s.discount).items)} />
-          {s.discount ? <KV k={`Giảm giá${s.promo_code ? ` (${s.promo_code})` : ''}${s.points_used ? ` · dùng ${s.points_used} điểm` : ''}`} v={`− ${money(s.discount)}`} /> : null}
-          <KV k="Tổng cộng" v={money(s.total_amount)} bold />
-          <KV k="Đã đặt cọc" v={money(s.deposit_paid)} />
-          {s.amount_due ? <KV k="Khách cần trả" v={money(s.amount_due)} bold /> : null}
-          {s.refund_due ? <KV k="Hoàn lại cho khách" v={money(s.refund_due)} bold /> : null}
-        </Card>
-      ) : null}
-
-      {!done ? (
-        <>
-          <H>Thao tác</H>
-          <Row>
-            <Button style={{ flex: 1, marginRight: 6 }} variant="secondary" title="+30 phút" loading={busy} onPress={() => act('extend', { minutes: 30 })} />
-            <Button style={{ flex: 1, marginLeft: 6 }} variant="secondary" title="+1 giờ" loading={busy} onPress={() => act('extend', { minutes: 60 })} />
-          </Row>
-          <Button title="Đổi phòng" variant="secondary" onPress={() => setShowRooms(v => !v)} />
-          {showRooms ? (
-            <Card>
-              <T muted>Chọn phòng trống để chuyển sang:</T>
-              {boardQ.data?.rooms.filter(r => r.status === 'available' && r.capacity >= s.guests).map(r => (
-                <Button
-                  key={r.id}
-                  title={`${r.code} · ${r.room_type}`}
-                  variant="ghost"
-                  onPress={() =>
-                    confirm('Đổi phòng?', `Chuyển sang phòng ${r.code}. Tiền tính theo đơn giá phòng mới.`, async () => {
-                      const ok = await run(() => post(`/stays/${route.params.id}/change-room`, { room_id: r.id }));
-                      if (ok) {
-                        setShowRooms(false);
-                        reload();
-                      }
-                    })
-                  }
-                />
-              ))}
-              {boardQ.data && boardQ.data.rooms.filter(r => r.status === 'available' && r.capacity >= s.guests).length === 0 ? <T muted>Không có phòng trống phù hợp</T> : null}
-            </Card>
-          ) : null}
-          <H>Thanh toán</H>
-          <Card>
-            <Field label="Mã khuyến mãi (nếu có)" value={promo} onChangeText={v => { setPromo(v.toUpperCase()); setPreview(null); }} autoCapitalize="characters" maxLength={20} />
-            <Button
-              title="Xem hóa đơn tạm tính"
-              variant="secondary"
-              loading={busy}
-              onPress={() =>
-                run(async () => {
-                  const qs = [promo.trim() ? `promo_code=${encodeURIComponent(promo.trim())}` : '', usePoints ? 'use_points=true' : ''].filter(Boolean).join('&');
-                  const pv = await get<BillPreview>(`/stays/${route.params.id}/bill${qs ? `?${qs}` : ''}`);
-                  setPreview(pv);
-                  setPointsBalance(pv.points_balance);
-                })
-              }
-            />
-            {pointsBalance ? (
-              <Chip
-                label={`Dùng điểm (khách có ${pointsBalance} điểm ≈ ${money(pointsToVnd(pointsBalance))})`}
-                active={usePoints}
-                onPress={() => { setUsePoints(v => !v); setPreview(null); }}
-              />
-            ) : null}
-            {preview ? (
-              <>
-                <KV k="Tiền giờ hát (tạm tính)" v={money(preview.room)} />
-                <KV k="Tiền đồ ăn / uống" v={money(preview.items)} />
-                {preview.discount ? <KV k={preview.points_used ? `Giảm giá (gồm ${preview.points_used} điểm)` : 'Giảm giá'} v={`− ${money(preview.discount)}`} /> : null}
-                <KV k="Tạm tính phải trả" v={money(preview.payable)} bold />
-                {preview.promo_error ? <T color={colors.danger}>{preview.promo_error}</T> : null}
-              </>
-            ) : null}
-          </Card>
-          <Button
-            title="Check-out & tính tiền"
-            variant="danger"
-            loading={busy}
-            onPress={() =>
-              confirm('Check-out?', 'Kết thúc phiên hát và tính tiền theo thời gian thực tế (tối thiểu 1 giờ).', () =>
-                act('check-out', { ...(promo.trim() ? { promo_code: promo.trim() } : {}), use_points: usePoints }),
-              )
-            }
-          />
-        </>
-      ) : null}
-
-      {done && !s.paid ? (
-        <>
-          <H>Thu tiền</H>
-          <Button title="Đã nhận tiền mặt" loading={busy} onPress={() => act('pay', { method: 'cash' })} />
-          <Button title="Đã nhận chuyển khoản" variant="secondary" loading={busy} onPress={() => act('pay', { method: 'transfer' })} />
-        </>
-      ) : null}
-      {done && s.paid ? <Button title="Về sơ đồ phòng" variant="secondary" onPress={() => navigation.popToTop()} /> : null}
     </Screen>
   );
 }
