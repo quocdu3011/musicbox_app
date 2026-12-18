@@ -1,12 +1,16 @@
-import React from 'react';
-import { ActivityIndicator, StatusBar, Text, View } from 'react-native';
+/* eslint-disable react-native/no-inline-styles -- primitives tính style từ token theo chủ đề lúc render; màn hình dùng primitives, không viết style tay */
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, StatusBar, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { NavigationContainer } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AuthProvider, useAuth } from './src/AuthContext';
 import type { RootStackParamList } from './src/navigation';
-import { colors } from './src/theme';
+import { Mode, ThemeProvider, useTheme } from './src/theme';
+import { Icon, IconName } from './src/icons';
+import { ToastProvider } from './src/toast';
+import { loadThemeMode, saveThemeMode } from './src/storage';
 import { LoginScreen, RegisterScreen } from './src/screens/AuthScreens';
 import { BookRoomScreen } from './src/screens/BookRoomScreen';
 import { BookingDetailScreen, BookingsScreen, PaymentsScreen } from './src/screens/BookingScreens';
@@ -19,60 +23,87 @@ import { useUnread } from './src/ui';
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator();
 
-const icon = (emoji: string) => () => <Text style={{ fontSize: 18 }}>{emoji}</Text>;
-const tabOpts = { headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff', tabBarActiveTintColor: colors.primary };
+const tabIcon = (name: IconName) => ({ color, size }: { color: string; size: number }) => <Icon name={name} color={color} size={size} />;
+
+/** Tiêu đề và thanh tab lấy màu từ bảng màu hiện tại: chrome lùi lại, nội dung là chính (Rams #5). */
+function useChrome() {
+  const { c } = useTheme();
+  return {
+    header: {
+      headerStyle: { backgroundColor: c.surface },
+      headerTintColor: c.text,
+      headerTitleStyle: { fontWeight: '700' as const },
+      headerShadowVisible: false,
+    },
+    tabs: {
+      headerStyle: { backgroundColor: c.surface },
+      headerTintColor: c.text,
+      headerTitleStyle: { fontWeight: '700' as const },
+      headerShadowVisible: false,
+      tabBarStyle: { backgroundColor: c.surface, borderTopColor: c.border },
+      tabBarActiveTintColor: c.primaryText,
+      tabBarInactiveTintColor: c.muted,
+      tabBarLabelStyle: { fontSize: 12, fontWeight: '600' as const },
+      tabBarBadgeStyle: { backgroundColor: c.accent, color: '#0D0A17' },
+    },
+  };
+}
 
 function CustomerTabs() {
   const unread = useUnread();
+  const { tabs } = useChrome();
   return (
-    <Tab.Navigator screenOptions={tabOpts}>
-      <Tab.Screen name="MyBookings" component={BookingsScreen} options={{ title: 'Đơn của tôi', tabBarIcon: icon('📅') }} />
+    <Tab.Navigator screenOptions={tabs}>
+      <Tab.Screen name="MyBookings" component={BookingsScreen} options={{ title: 'Đơn của tôi', tabBarIcon: tabIcon('calendar-days') }} />
       <Tab.Screen
         name="Notifications"
         component={NotificationsScreen}
-        options={{ title: 'Thông báo', tabBarIcon: icon('🔔'), tabBarBadge: unread > 0 ? unread : undefined }}
+        options={{ title: 'Thông báo', tabBarIcon: tabIcon('bell'), tabBarBadge: unread > 0 ? unread : undefined }}
       />
-      <Tab.Screen name="Payments" component={PaymentsScreen} options={{ title: 'Giao dịch', tabBarIcon: icon('💳') }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Tài khoản', tabBarIcon: icon('👤') }} />
+      <Tab.Screen name="Payments" component={PaymentsScreen} options={{ title: 'Giao dịch', tabBarIcon: tabIcon('credit-card') }} />
+      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Tài khoản', tabBarIcon: tabIcon('user') }} />
     </Tab.Navigator>
   );
 }
 
 function StaffTabs() {
+  const { tabs } = useChrome();
   return (
-    <Tab.Navigator screenOptions={tabOpts}>
-      <Tab.Screen name="Board" component={RoomBoardScreen} options={{ title: 'Phòng', tabBarIcon: icon('🎤') }} />
-      <Tab.Screen name="Bookings" component={BookingsScreen} options={{ title: 'Đơn đặt', tabBarIcon: icon('📅') }} />
-      <Tab.Screen name="Shift" component={ShiftScreen} options={{ title: 'Ca làm', tabBarIcon: icon('⏱') }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Tài khoản', tabBarIcon: icon('👤') }} />
+    <Tab.Navigator screenOptions={tabs}>
+      <Tab.Screen name="Board" component={RoomBoardScreen} options={{ title: 'Phòng', tabBarIcon: tabIcon('mic') }} />
+      <Tab.Screen name="Bookings" component={BookingsScreen} options={{ title: 'Đơn đặt', tabBarIcon: tabIcon('calendar-days') }} />
+      <Tab.Screen name="Shift" component={ShiftScreen} options={{ title: 'Ca làm', tabBarIcon: tabIcon('clock') }} />
+      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Tài khoản', tabBarIcon: tabIcon('user') }} />
     </Tab.Navigator>
   );
 }
 
 function ManagerTabs() {
+  const { tabs } = useChrome();
   return (
-    <Tab.Navigator screenOptions={tabOpts}>
-      <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Tổng quan', tabBarIcon: icon('📊') }} />
-      <Tab.Screen name="Board" component={RoomBoardScreen} options={{ title: 'Phòng', tabBarIcon: icon('🎤') }} />
-      <Tab.Screen name="Bookings" component={BookingsScreen} options={{ title: 'Đơn đặt', tabBarIcon: icon('📅') }} />
-      <Tab.Screen name="Admin" component={AdminScreen} options={{ title: 'Quản trị', tabBarIcon: icon('⚙️') }} />
-      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Tài khoản', tabBarIcon: icon('👤') }} />
+    <Tab.Navigator screenOptions={tabs}>
+      <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Tổng quan', tabBarIcon: tabIcon('dashboard') }} />
+      <Tab.Screen name="Board" component={RoomBoardScreen} options={{ title: 'Phòng', tabBarIcon: tabIcon('mic') }} />
+      <Tab.Screen name="Bookings" component={BookingsScreen} options={{ title: 'Đơn đặt', tabBarIcon: tabIcon('calendar-days') }} />
+      <Tab.Screen name="Admin" component={AdminScreen} options={{ title: 'Quản trị', tabBarIcon: tabIcon('settings') }} />
+      <Tab.Screen name="Profile" component={ProfileScreen} options={{ title: 'Tài khoản', tabBarIcon: tabIcon('user') }} />
     </Tab.Navigator>
   );
 }
 
 function Root() {
   const { user, loading } = useAuth();
+  const { c } = useTheme();
+  const { header } = useChrome();
   if (loading) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.bg }}>
-        <ActivityIndicator size="large" color={colors.primary} />
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: c.bg }}>
+        <ActivityIndicator size="large" color={c.primaryText} accessibilityLabel="Đang tải" />
       </View>
     );
   }
-  const header = { headerStyle: { backgroundColor: colors.primary }, headerTintColor: '#fff' };
   return (
-    <Stack.Navigator screenOptions={header}>
+    <Stack.Navigator screenOptions={{ ...header, contentStyle: { backgroundColor: c.bg } }}>
       {!user ? (
         <>
           <Stack.Screen name="Login" component={LoginScreen} options={{ title: 'Đăng nhập', headerShown: false }} />
@@ -95,15 +126,42 @@ function Root() {
   );
 }
 
+/** Chủ đề điều hướng + thanh trạng thái theo bảng màu hiện tại. */
+function Shell() {
+  const { c, scheme } = useTheme();
+  const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
+  const navTheme = {
+    ...base,
+    colors: { ...base.colors, primary: c.primaryText, background: c.bg, card: c.surface, text: c.text, border: c.border, notification: c.accent },
+  };
+  return (
+    <>
+      <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'}/>
+      <ToastProvider>
+        <AuthProvider>
+          <NavigationContainer theme={navTheme}>
+            <Root />
+          </NavigationContainer>
+        </AuthProvider>
+      </ToastProvider>
+    </>
+  );
+}
+
 export default function App() {
+  // Đọc tùy chọn giao diện đã lưu trước khi dựng, để không nháy sai màu lúc mở app.
+  const [mode, setMode] = useState<Mode | null>(null);
+  useEffect(() => {
+    loadThemeMode().then(setMode, () => setMode('system'));
+  }, []);
+  if (!mode) {
+    return null;
+  }
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="light-content" />
-      <AuthProvider>
-        <NavigationContainer>
-          <Root />
-        </NavigationContainer>
-      </AuthProvider>
+      <ThemeProvider initialMode={mode} onModeChange={m => saveThemeMode(m).catch(() => {})}>
+        <Shell />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

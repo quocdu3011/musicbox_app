@@ -48,3 +48,16 @@ export async function clearSession(): Promise<void> {
   await Keychain.resetGenericPassword(opts);
   await AsyncStorage.removeItem(LEGACY_KEY);
 }
+
+// Tùy chọn giao diện (không nhạy cảm) nên lưu bằng AsyncStorage, tách khỏi phiên đăng nhập trong Keystore.
+const THEME_KEY = 'musicbox.theme';
+export type ThemeMode = 'system' | 'dark' | 'light';
+
+export async function loadThemeMode(): Promise<ThemeMode> {
+  const v = await AsyncStorage.getItem(THEME_KEY);
+  return v === 'dark' || v === 'light' ? v : 'system';
+}
+
+export async function saveThemeMode(m: ThemeMode): Promise<void> {
+  await AsyncStorage.setItem(THEME_KEY, m);
+}
