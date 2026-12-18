@@ -157,6 +157,19 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
 
+-- spent_on: ngày chi theo giờ địa phương (YYYY-MM-DD). Hủy chi phí là hủy mềm (voided) để còn đối soát.
+CREATE TABLE IF NOT EXISTS expenses (
+  id TEXT PRIMARY KEY,
+  spent_on TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('rent','salary','utilities','supplies','maintenance','other')),
+  amount INTEGER NOT NULL CHECK (amount > 0),
+  note TEXT,
+  created_by TEXT REFERENCES users(id),
+  voided INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(spent_on);
+
 CREATE TABLE IF NOT EXISTS login_ip_attempts (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,
@@ -185,6 +198,9 @@ export function openDb(file = process.env.DB_FILE || 'musicbox.db') {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // Giá vốn món (chép vào dòng gọi món lúc gọi, giống unit_price). Thêm bằng ensureColumn cho cả DB cũ.
+  ensureColumn(db, 'menu_items', 'cost', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'stay_items', 'unit_cost', 'INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 

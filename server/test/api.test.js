@@ -799,3 +799,102 @@ test('API thông báo: chỉ thấy và đánh dấu đọc thông báo của ch
   assert.equal((await api('POST', '/notifications/read', { token: tok.customer, body: {} })).status, 400);
   assert.equal((await api('GET', '/notifications?limit=0', { token: tok.customer })).status, 400);
 });
+
+// App riêng với CSDL trống để số liệu báo cáo xác định (không lẫn dữ liệu của các test khác).
+async function isolatedApp() {
+  const d = openDb(':memory:');
+  seed(d);
+  const srv = createApp(d).listen(0);
+  await new Promise((r) => srv.once('listening', r));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const call = async (method, path, { token, body } = {}) => {
+    const res = await fetch(url + path, {
+      method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let json = null; try { json = await res.json(); } catch { /* không có body */ }
+    return { status: res.status, body: json };
+  };
+  const tk = async (c) => (await call('POST', '/auth/login', { body: c })).body.access_token;
+  return { db: d, call, close: () => srv.close(), manager: await tk(DEMO.manager), staff: await tk(DEMO.staff) };
+}
+
+test('báo cáo lãi lỗ: doanh thu − chi phí − giá vốn, theo ngày VN, bỏ chi phí đã hủy', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const menu = (await call('GET', '/menu', { token: A.staff })).body.items;
+  const beer = menu.find((i) => i.name.startsWith('Bia'));
+  const fruit = menu.find((i) => i.name.startsWith('Trái cây'));
+  assert.equal((await call('PATCH', `/menu/${beer.id}`, { token: A.manager, body: { cost: 15000 } })).status, 200);
+  assert.equal((await call('PATCH', `/menu/${fruit.id}`, { token: A.manager, body: { cost: 40000 } })).status, 200);
+  assert.equal((await call('PATCH', `/menu/${fruit.id}`, { token: A.staff, body: { cost: 1 } })).status, 403);
+
+  // một phiên: 2 bia + 1 trái cây (giá vốn 30.000 + 40.000), thu đủ tiền mặt
+  const room = (await call('GET', '/rooms', { token: A.staff })).body.rooms.find((r) => r.code === 'S01');
+  const stay = (await call('POST', '/stays/walk-in', { token: A.staff, body: { room_id: room.id, planned_minutes: 60, guest_name: 'Khách', guests: 2 } })).body.stay;
+  await call('POST', `/stays/${stay.id}/items`, { token: A.staff, body: { menu_item_id: beer.id, qty: 2 } });
+  await call('POST', `/stays/${stay.id}/items`, { token: A.staff, body: { menu_item_id: fruit.id, qty: 1 } });
+  const voidLine = (await call('POST', `/stays/${stay.id}/items`, { token: A.staff, body: { menu_item_id: beer.id, qty: 5 } })).body.stay.items.at(-1);
+  await call('DELETE', `/stays/${stay.id}/items/${voidLine.id}`, { token: A.staff }); // dòng hủy không tính vốn
+  const total = (await call('POST', `/stays/${stay.id}/check-out`, { token: A.staff })).body.stay.total_amount;
+  await call('POST', `/stays/${stay.id}/pay`, { token: A.staff, body: { method: 'cash' } });
+  // đưa dữ liệu về 10/03/2026 (17:00 giờ VN)
+  d.prepare("UPDATE stays SET checkout_at = '2026-03-10T10:00:00.000Z' WHERE id = ?").run(stay.id);
+  d.prepare("UPDATE payments SET created_at = '2026-03-10T10:00:00.000Z' WHERE stay_id = ?").run(stay.id);
+  // một khoản thu lúc 00:30 ngày 11/03 giờ VN (= 17:30 UTC ngày 10/03): phải rơi vào ngày 11
+  d.prepare("INSERT INTO payments (id, kind, amount, method, status, ref, created_at) VALUES ('p-edge', 'deposit', 100000, 'cash', 'paid', 'EDGE', '2026-03-10T17:30:00.000Z')").run();
+
+  const ex = (body) => call('POST', '/expenses', { token: A.manager, body });
+  assert.equal((await ex({ spent_on: '2026-03-10', category: 'rent', amount: 500000 })).status, 201);
+  assert.equal((await ex({ spent_on: '2026-03-11', category: 'supplies', amount: 70000, note: 'Giấy, nước lau' })).status, 201);
+  assert.equal((await ex({ spent_on: '2026-03-12', category: 'other', amount: 5000 })).status, 201); // ngoài khoảng báo cáo
+  const voided = await ex({ spent_on: '2026-03-10', category: 'other', amount: 999999 });
+  assert.equal((await call('DELETE', `/expenses/${voided.body.id}`, { token: A.manager })).status, 200);
+  assert.equal((await call('DELETE', `/expenses/${voided.body.id}`, { token: A.manager })).status, 409);
+  // quyền và dữ liệu sai
+  assert.equal((await call('POST', '/expenses', { token: A.staff, body: { spent_on: '2026-03-10', category: 'rent', amount: 1 } })).status, 403);
+  assert.equal((await ex({ spent_on: '2026-02-30', category: 'rent', amount: 1 })).status, 400);
+  assert.equal((await ex({ spent_on: '2026-03-10', category: 'rent', amount: 0 })).status, 400);
+  assert.equal((await ex({ spent_on: '2026-03-10', category: 'khac', amount: 10 })).status, 400);
+
+  const list = await call('GET', '/expenses?from=2026-03-10&to=2026-03-11', { token: A.manager });
+  assert.equal(list.body.total, 570000);
+  assert.equal(list.body.expenses.length, 2);
+
+  const rep = (await call('GET', '/reports/profit?from=2026-03-10&to=2026-03-11', { token: A.manager })).body;
+  assert.deepEqual(rep.rows, [
+    { period: '2026-03-10', revenue: total, expenses: 500000, cogs: 70000, profit: total - 500000 - 70000 },
+    { period: '2026-03-11', revenue: 100000, expenses: 70000, cogs: 0, profit: 30000 },
+  ]);
+  assert.deepEqual(rep.totals, { revenue: total + 100000, expenses: 570000, cogs: 70000, profit: total + 100000 - 570000 - 70000 });
+  const month = (await call('GET', '/reports/profit?from=2026-03-01&to=2026-03-31&group=month', { token: A.manager })).body;
+  assert.equal(month.rows.length, 1);
+  assert.equal(month.rows[0].expenses, 575000); // gồm cả khoản 12/03
+  assert.equal((await call('GET', '/reports/profit?from=2026-03-10&to=2026-03-11', { token: A.staff })).status, 403);
+
+  // món bán chạy: bỏ dòng đã hủy, lãi gộp = doanh thu − vốn
+  const items = (await call('GET', '/reports/items?from=2026-03-10&to=2026-03-11', { token: A.manager })).body.rows;
+  const b = items.find((x) => x.name.startsWith('Bia'));
+  assert.deepEqual({ qty: b.qty, revenue: b.revenue, cost: b.cost, gross_profit: b.gross_profit }, { qty: 2, revenue: beer.price * 2, cost: 30000, gross_profit: beer.price * 2 - 30000 });
+
+  // theo phòng tách tiền giờ và tiền món
+  const byRoom = (await call('GET', '/reports/by-room?from=2026-03-10&to=2026-03-11', { token: A.manager })).body.rows.find((x) => x.room_code === 'S01');
+  assert.equal(byRoom.items_total, beer.price * 2 + fruit.price);
+  assert.equal(byRoom.room_total + byRoom.items_total, byRoom.billed);
+  assert.equal(byRoom.billed, total);
+});
+
+test('DB cũ chưa có cột giá vốn: openDb tự thêm, dữ liệu cũ giữ nguyên', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mb-old-'));
+  const file = join(dir, 'old.db');
+  const first = openDb(file);
+  first.exec('ALTER TABLE menu_items DROP COLUMN cost; ALTER TABLE stay_items DROP COLUMN unit_cost;'); // mô phỏng DB tạo trước khi có cột
+  first.prepare("INSERT INTO menu_items (id, name, category, price, stock, active) VALUES ('m1', 'Món cũ', 'food', 10000, NULL, 1)").run();
+  first.close();
+  const again = openDb(file);
+  assert.deepEqual({ ...again.prepare("SELECT name, price, cost FROM menu_items WHERE id = 'm1'").get() }, { name: 'Món cũ', price: 10000, cost: 0 });
+  assert.ok(again.prepare("SELECT 1 FROM pragma_table_info('stay_items') WHERE name = 'unit_cost'").get());
+  again.close();
+  rmSync(dir, { recursive: true, force: true });
+});

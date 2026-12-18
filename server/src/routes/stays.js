@@ -148,8 +148,8 @@ export default function stayRoutes(db) {
         db.prepare('UPDATE menu_items SET stock = stock - ? WHERE id = ?').run(body.qty, m.id);
       }
       const id = uuid();
-      db.prepare('INSERT INTO stay_items (id, stay_id, menu_item_id, name, unit_price, qty, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)').run(
-        id, s.id, m.id, m.name, m.price, body.qty, req.user.id, nowIso(),
+      db.prepare('INSERT INTO stay_items (id, stay_id, menu_item_id, name, unit_price, unit_cost, qty, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)').run(
+        id, s.id, m.id, m.name, m.price, m.cost, body.qty, req.user.id, nowIso(),
       );
       return id;
     });

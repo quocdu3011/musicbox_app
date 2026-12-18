@@ -13,6 +13,7 @@ import reportRoutes from './routes/reports.js';
 import auditRoutes from './routes/audit.js';
 import menuRoutes from './routes/menu.js';
 import notificationRoutes from './routes/notifications.js';
+import expenseRoutes from './routes/expenses.js';
 
 export function createApp(db) {
   const app = express();
@@ -47,6 +48,7 @@ export function createApp(db) {
   app.use('/users', auth, manager, userRoutes(db));
   app.use('/reports', auth, manager, reportRoutes(db));
   app.use('/audit', auth, manager, auditRoutes(db));
+  app.use('/expenses', auth, manager, expenseRoutes(db));
 
   app.use((_req, res) => res.status(404).json({ error: 'Không tìm thấy đường dẫn' }));
 
