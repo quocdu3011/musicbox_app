@@ -170,6 +170,20 @@ CREATE TABLE IF NOT EXISTS expenses (
 );
 CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(spent_on);
 
+-- kind 'percent': value 1-100; 'fixed': số tiền VND. max_uses NULL = không giới hạn lượt.
+CREATE TABLE IF NOT EXISTS promo_codes (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('percent','fixed')),
+  value INTEGER NOT NULL CHECK (value > 0),
+  min_total INTEGER NOT NULL DEFAULT 0,
+  max_uses INTEGER,
+  used_count INTEGER NOT NULL DEFAULT 0,
+  valid_from TEXT,
+  valid_to TEXT,
+  active INTEGER NOT NULL DEFAULT 1
+);
+
 CREATE TABLE IF NOT EXISTS login_ip_attempts (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,
@@ -201,6 +215,8 @@ export function openDb(file = process.env.DB_FILE || 'musicbox.db') {
   // Giá vốn món (chép vào dòng gọi món lúc gọi, giống unit_price). Thêm bằng ensureColumn cho cả DB cũ.
   ensureColumn(db, 'menu_items', 'cost', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'stay_items', 'unit_cost', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'stays', 'discount', 'INTEGER NOT NULL DEFAULT 0'); // giảm giá khi check-out; total_amount là số phải trả sau giảm
+  ensureColumn(db, 'stays', 'promo_code', 'TEXT');
   return db;
 }
 

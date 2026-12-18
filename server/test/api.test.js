@@ -898,3 +898,101 @@ test('DB cũ chưa có cột giá vốn: openDb tự thêm, dữ liệu cũ gi�
   again.close();
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('khuyến mãi: xem trước, %/cố định, trần theo hóa đơn, điều kiện, lượt dùng, check-out lỗi không đổi gì', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const mkPromo = (body) => call('POST', '/promos', { token: A.manager, body });
+  const used = (code) => d.prepare('SELECT used_count FROM promo_codes WHERE code = ?').get(code).used_count;
+  const past = new Date(Date.now() - 86400000).toISOString();
+  const earlier = new Date(Date.now() - 2 * 86400000).toISOString();
+  const future = new Date(Date.now() + 86400000).toISOString();
+
+  // tạo mã: quyền, kiểm tra dữ liệu, trùng
+  assert.equal((await call('POST', '/promos', { token: A.staff, body: { code: 'X', kind: 'percent', value: 10 } })).status, 403);
+  assert.equal((await mkPromo({ code: 'ab', kind: 'percent', value: 10 })).status, 400);
+  assert.equal((await mkPromo({ code: 'BIG', kind: 'percent', value: 101 })).status, 400);
+  assert.equal((await mkPromo({ code: 'BADDATE', kind: 'fixed', value: 1000, valid_from: future, valid_to: past })).status, 400);
+  assert.equal((await mkPromo({ code: 'giam10', kind: 'percent', value: 10 })).status, 201); // tự viết hoa
+  assert.equal((await mkPromo({ code: 'GIAM10', kind: 'percent', value: 20 })).status, 409);
+  await mkPromo({ code: 'FIX50', kind: 'fixed', value: 50000, min_total: 150000 });
+  await mkPromo({ code: 'HUGE', kind: 'fixed', value: 9000000 });
+  await mkPromo({ code: 'BIGMIN', kind: 'fixed', value: 10000, min_total: 5000000 }); // hóa đơn không bao giờ đạt
+  await mkPromo({ code: 'ONCE', kind: 'percent', value: 5, max_uses: 1 });
+  await mkPromo({ code: 'OLD', kind: 'percent', value: 50, valid_from: earlier, valid_to: past });
+  await mkPromo({ code: 'FUTURE', kind: 'percent', value: 50, valid_from: future });
+  const off = await mkPromo({ code: 'OFF', kind: 'percent', value: 50 });
+  await call('PATCH', `/promos/${off.body.id}`, { token: A.manager, body: { active: false } });
+  assert.equal((await call('GET', '/promos', { token: A.staff })).status, 403);
+
+  const rooms = (await call('GET', '/rooms', { token: A.staff })).body.rooms;
+  const walkIn = async (code) => (await call('POST', '/stays/walk-in', { token: A.staff, body: { room_id: rooms.find((r) => r.code === code).id, planned_minutes: 60, guest_name: 'K', guests: 2 } })).body.stay;
+  const bill = async (id, code) => (await call('GET', `/stays/${id}/bill${code ? `?promo_code=${code}` : ''}`, { token: A.staff })).body;
+
+  // xem trước: 10% làm tròn 1.000, không ghi gì
+  const s1 = await walkIn('S01');
+  const b0 = await bill(s1.id);
+  assert.equal(b0.discount, 0);
+  assert.equal(b0.payable, b0.gross);
+  const b10 = await bill(s1.id, 'giam10');
+  assert.equal(b10.discount, Math.round(b0.gross * 0.1 / 1000) * 1000);
+  assert.equal(used('GIAM10'), 0);
+  // mã sai các kiểu: báo lý do trong bản xem trước, không giảm
+  for (const bad of ['NOPE', 'OLD', 'FUTURE', 'OFF']) {
+    const pv = await bill(s1.id, bad);
+    assert.ok(pv.promo_error, bad);
+    assert.equal(pv.discount, 0);
+  }
+  assert.equal((await bill(s1.id, 'FIX50')).promo_error, null); // Standard 180.000đ/giờ ≥ tối thiểu 150.000 ở mọi khung giờ
+
+  // check-out với mã sai: 409, phiên vẫn đang hát, không tăng lượt
+  assert.equal((await call('POST', `/stays/${s1.id}/check-out`, { token: A.staff, body: { promo_code: 'OLD' } })).status, 409);
+  assert.equal(d.prepare('SELECT status FROM stays WHERE id = ?').get(s1.id).status, 'active');
+  assert.equal(used('OLD'), 0);
+
+  // check-out với giảm 10%: total là số phải trả sau giảm, discount được lưu, lượt tăng, thu đúng số tiền
+  const co = (await call('POST', `/stays/${s1.id}/check-out`, { token: A.staff, body: { promo_code: ' giam10 ' } })).body.stay;
+  assert.equal(co.promo_code, 'GIAM10');
+  assert.equal(co.discount, b10.discount);
+  assert.equal(co.total_amount + co.discount, b0.gross);
+  assert.equal(co.amount_due, co.total_amount);
+  assert.equal(used('GIAM10'), 1);
+  await call('POST', `/stays/${s1.id}/pay`, { token: A.staff, body: { method: 'cash' } });
+  assert.equal(d.prepare("SELECT amount FROM payments WHERE stay_id = ? AND kind = 'final'").get(s1.id).amount, co.total_amount);
+
+  // giảm cố định lớn hơn hóa đơn: bị chặn ở trần, hóa đơn về 0 và tự đánh dấu đã thanh toán
+  const s2 = await walkIn('S02');
+  const gross2 = (await bill(s2.id)).gross;
+  const free = (await call('POST', `/stays/${s2.id}/check-out`, { token: A.staff, body: { promo_code: 'HUGE' } })).body.stay;
+  assert.equal(free.total_amount, 0);
+  assert.equal(free.discount, gross2);
+  assert.equal(free.paid, 1);
+  // báo cáo theo phòng: tiền giờ = billed + giảm − món
+  const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const row = (await call('GET', `/reports/by-room?from=${day}&to=${day}`, { token: A.manager })).body.rows.find((x) => x.room_code === 'S02');
+  assert.equal(row.discount, gross2);
+  assert.equal(row.room_total, gross2);
+
+  // mã giới hạn lượt: lần hai bị từ chối
+  const s3 = await walkIn('S03');
+  assert.equal((await call('POST', `/stays/${s3.id}/check-out`, { token: A.staff, body: { promo_code: 'ONCE' } })).status, 200);
+  const s4 = await walkIn('M01');
+  assert.equal((await call('POST', `/stays/${s4.id}/check-out`, { token: A.staff, body: { promo_code: 'ONCE' } })).status, 409);
+  assert.equal(used('ONCE'), 1);
+
+  // chưa đạt hóa đơn tối thiểu: từ chối; bỏ mã thì check-out bình thường
+  const s5 = await walkIn('M02');
+  assert.equal((await call('POST', `/stays/${s5.id}/check-out`, { token: A.staff, body: { promo_code: 'BIGMIN' } })).status, 409);
+  const plain = (await call('POST', `/stays/${s5.id}/check-out`, { token: A.staff })).body.stay;
+  assert.equal(plain.discount, 0);
+  assert.equal(plain.promo_code, null);
+
+  // vô hiệu hóa mã đang dùng: không dùng được nữa
+  const s6 = await walkIn('M03');
+  const g = await call('GET', '/promos', { token: A.manager });
+  await call('PATCH', `/promos/${g.body.promos.find((p) => p.code === 'GIAM10').id}`, { token: A.manager, body: { active: false } });
+  assert.equal((await call('POST', `/stays/${s6.id}/check-out`, { token: A.staff, body: { promo_code: 'GIAM10' } })).status, 409);
+  // dữ liệu sai
+  assert.equal((await call('POST', `/stays/${s6.id}/check-out`, { token: A.staff, body: { promo_code: '' } })).status, 400);
+});

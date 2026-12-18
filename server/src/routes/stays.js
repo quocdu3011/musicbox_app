@@ -4,7 +4,7 @@ import { badRequest, conflict, notFound, uuid, nowIso, parse } from '../errors.j
 import { audit } from '../audit.js';
 import { tx } from '../db.js';
 import { computeAmount, MIN_BILL_MINUTES, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES } from '../pricing.js';
-import { getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld } from '../services.js';
+import { getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld, evaluatePromo } from '../services.js';
 
 // Nghiệp vụ vận hành phòng. Mount kèm requireRole('staff','manager') ở app.js.
 export default function stayRoutes(db) {
@@ -172,27 +172,60 @@ export default function stayRoutes(db) {
     res.json({ stay: getStay(s.id) });
   });
 
-  // Check-out: tính tiền theo thời gian thực tế, trừ cọc
-  r.post('/:id/check-out', (req, res) => {
+  // Tính hóa đơn tại thời điểm `now` (dùng chung cho xem trước và check-out): tiền giờ (tối thiểu 1 giờ) + đồ ăn/uống.
+  const billFor = (s, now) => {
+    const billedEnd = Math.max(now, Date.parse(s.checkin_at) + MIN_BILL_MINUTES * 60000);
+    const roomAmount = computeAmount(s.price_per_hour, Date.parse(s.checkin_at), billedEnd, getRules(db));
+    return { room: roomAmount, items: s.items_total, gross: roomAmount + s.items_total };
+  };
+  const promoSchema = z.string().min(1).max(30);
+
+  // Xem trước hóa đơn nếu check-out ngay bây giờ, có thể kèm mã khuyến mãi (không ghi gì).
+  r.get('/:id/bill', (req, res) => {
+    const q = parse(z.object({ promo_code: promoSchema.optional() }), req.query);
     const s = getStay(req.params.id);
     if (s.status !== 'active') throw conflict('Phiên hát đã kết thúc');
-    const rules = getRules(db);
+    const bill = billFor(s, Date.now());
+    let discount = 0;
+    let promo_error = null;
+    if (q.promo_code) {
+      try {
+        discount = evaluatePromo(db, q.promo_code, bill.gross).discount;
+      } catch (e) {
+        promo_error = e.message;
+      }
+    }
+    res.json({ ...bill, discount, payable: bill.gross - discount, promo_error });
+  });
+
+  // Check-out: tính tiền theo thời gian thực tế, áp mã (nếu có), trừ cọc
+  r.post('/:id/check-out', (req, res) => {
+    const body = parse(z.object({ promo_code: promoSchema.optional() }), req.body ?? {});
+    const s = getStay(req.params.id);
+    if (s.status !== 'active') throw conflict('Phiên hát đã kết thúc');
     const out = new Date();
-    const billedEnd = Math.max(out.getTime(), Date.parse(s.checkin_at) + MIN_BILL_MINUTES * 60000);
-    const roomAmount = computeAmount(s.price_per_hour, Date.parse(s.checkin_at), billedEnd, rules);
-    const total = roomAmount + s.items_total; // hóa đơn gộp: tiền giờ + đồ ăn/uống
+    const bill = billFor(s, out.getTime());
     const held = depositHeld(db, s.booking_id);
-    const due = Math.max(total - held, 0);
-    const refund = Math.max(held - total, 0);
-    tx(db, () => {
+    const result = tx(db, () => {
+      // Đánh giá mã trong transaction: mã sai thì không check-out và không tăng used_count.
+      const applied = body.promo_code ? evaluatePromo(db, body.promo_code, bill.gross) : null;
+      const discount = applied?.discount ?? 0;
+      const total = bill.gross - discount; // số phải trả sau giảm
+      const due = Math.max(total - held, 0);
+      const refund = Math.max(held - total, 0);
       db.prepare(
         `UPDATE stays SET status = 'completed', checkout_at = ?, total_amount = ?, deposit_paid = ?,
-           amount_due = ?, refund_due = ?, paid = ? WHERE id = ?`,
-      ).run(out.toISOString(), total, held, due, refund, due === 0 && refund === 0 ? 1 : 0, s.id);
+           amount_due = ?, refund_due = ?, paid = ?, discount = ?, promo_code = ? WHERE id = ?`,
+      ).run(out.toISOString(), total, held, due, refund, due === 0 && refund === 0 ? 1 : 0, discount, applied?.promo.code ?? null, s.id);
+      if (applied) db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').run(applied.promo.id);
       db.prepare("UPDATE bookings SET status = 'completed' WHERE id = ?").run(s.booking_id);
       db.prepare("UPDATE rooms SET status = 'cleaning' WHERE id = ?").run(s.room_id);
+      return { total, discount, due, refund, code: applied?.promo.code ?? null };
     });
-    audit(db, req, 'stay.check_out', 'stay', s.id, { total, room_amount: roomAmount, items_total: s.items_total, deposit_held: held, due, refund });
+    audit(db, req, 'stay.check_out', 'stay', s.id, {
+      total: result.total, room_amount: bill.room, items_total: s.items_total, discount: result.discount, promo_code: result.code,
+      deposit_held: held, due: result.due, refund: result.refund,
+    });
     res.json({ stay: getStay(s.id) });
   });
 

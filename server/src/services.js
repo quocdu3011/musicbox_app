@@ -1,5 +1,5 @@
-import { uuid, nowIso, notFound } from './errors.js';
-import { PENDING_HOLD_MINUTES, NO_SHOW_GRACE_MINUTES, CLEANING_BUFFER_MINUTES } from './pricing.js';
+import { uuid, nowIso, notFound, conflict } from './errors.js';
+import { PENDING_HOLD_MINUTES, NO_SHOW_GRACE_MINUTES, CLEANING_BUFFER_MINUTES, roundMoney } from './pricing.js';
 import { tx } from './db.js';
 import { audit } from './audit.js';
 
@@ -153,4 +153,20 @@ export function sendReminders(db, now = Date.now()) {
     });
   }
   return sent;
+}
+
+/**
+ * Kiểm tra mã khuyến mãi với hóa đơn gộp `gross` và tính mức giảm. Mã sai/hết hạn/hết lượt/chưa đủ tối thiểu → 409.
+ * Giảm không vượt quá hóa đơn. Gọi trong transaction khi check-out để used_count không lệch.
+ */
+export function evaluatePromo(db, rawCode, gross, now = Date.now()) {
+  const code = String(rawCode).trim().toUpperCase();
+  const p = db.prepare('SELECT * FROM promo_codes WHERE code = ?').get(code);
+  if (!p || !p.active) throw conflict('Mã khuyến mãi không hợp lệ');
+  const iso = new Date(now).toISOString();
+  if ((p.valid_from && iso < p.valid_from) || (p.valid_to && iso > p.valid_to)) throw conflict('Mã khuyến mãi chưa đến hạn hoặc đã hết hạn');
+  if (p.max_uses !== null && p.used_count >= p.max_uses) throw conflict('Mã khuyến mãi đã hết lượt dùng');
+  if (gross < p.min_total) throw conflict(`Hóa đơn cần tối thiểu ${vnd(p.min_total)} để dùng mã này`);
+  const raw = p.kind === 'percent' ? roundMoney((gross * p.value) / 100) : p.value;
+  return { promo: p, discount: Math.min(raw, gross) };
 }

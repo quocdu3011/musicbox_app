@@ -58,7 +58,8 @@ export default function reportRoutes(db) {
       .prepare(
         `SELECT r.code AS room_code, rt.name AS room_type, COUNT(DISTINCT s.id) AS stays,
                 COALESCE(SUM(s.total_amount),0) AS billed, COALESCE(SUM(i.items),0) AS items_total,
-                COALESCE(SUM(s.total_amount),0) - COALESCE(SUM(i.items),0) AS room_total
+                COALESCE(SUM(s.discount),0) AS discount,
+                COALESCE(SUM(s.total_amount),0) + COALESCE(SUM(s.discount),0) - COALESCE(SUM(i.items),0) AS room_total
          FROM rooms r JOIN room_types rt ON rt.id = r.room_type_id
          LEFT JOIN stays s ON s.room_id = r.id AND s.status = 'completed' AND s.checkout_at >= ? AND s.checkout_at < ?
          LEFT JOIN (SELECT stay_id, SUM(unit_price * qty) AS items FROM stay_items WHERE voided = 0 GROUP BY stay_id) i ON i.stay_id = s.id
