@@ -4,6 +4,7 @@ import { requireRole, requirePassword } from '../auth.js';
 import { conflict, notFound, parse } from '../errors.js';
 import { audit } from '../audit.js';
 import { tx } from '../db.js';
+import { afterCursor, pageOf } from '../cursor.js';
 import { recordPayment, notify, vnd } from '../services.js';
 
 export default function paymentRoutes(db) {
@@ -11,12 +12,17 @@ export default function paymentRoutes(db) {
 
   // Khách chỉ thấy giao dịch của mình; nhân viên/quản lý thấy tất cả.
   r.get('/', (req, res) => {
-    const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(100) }), req.query);
+    const q = parse(z.object({ limit: z.coerce.number().int().min(1).max(200).default(100), before: z.string().max(300).optional() }), req.query);
+    const where = [];
+    const args = [];
+    if (req.user.role === 'customer') { where.push('p.user_id = ?'); args.push(req.user.id); }
+    const cur = afterCursor(q.before, 'p.created_at', 'p.id');
+    if (cur.sql) { where.push(cur.sql); args.push(...cur.args); }
     const sql = `SELECT p.id, p.booking_id, p.stay_id, p.kind, p.amount, p.method, p.status, p.ref, p.created_at
-                 FROM payments p ${req.user.role === 'customer' ? 'WHERE p.user_id = ?' : ''}
-                 ORDER BY p.created_at DESC LIMIT ?`;
-    const rows = req.user.role === 'customer' ? db.prepare(sql).all(req.user.id, q.limit) : db.prepare(sql).all(q.limit);
-    res.json({ payments: rows });
+                 FROM payments p ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+                 ORDER BY p.created_at DESC, p.id DESC LIMIT ?`;
+    const { rows, next_cursor } = pageOf(db.prepare(sql).all(...args, q.limit + 1), q.limit, 'created_at');
+    res.json({ payments: rows, next_cursor });
   });
 
   // Hoàn tiền thủ công: chỉ quản lý

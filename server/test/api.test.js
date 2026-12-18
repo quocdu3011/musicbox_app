@@ -1100,3 +1100,83 @@ test('điểm thân thiết: tích điểm, dùng điểm (trần 50%, sau khuy�
   assert.equal((await call('GET', '/loyalty/abc', { token: A.manager })).status, 400);
   for (const m of ['POST', 'PATCH', 'DELETE', 'PUT']) assert.equal((await call(m, '/loyalty/me', { token: A.manager, body: { delta: 999 } })).status, 404);
 });
+
+test('phân trang con trỏ: không sót/trùng khi trùng mốc thời gian, đúng thứ tự, tách theo người dùng, con trỏ sai bị 400', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const cust = (await call('POST', '/auth/login', { body: DEMO.customer })).body;
+  const custId = cust.user.id;
+  const mgrId = d.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.manager.email).id;
+  const roomId = d.prepare('SELECT id FROM rooms LIMIT 1').get().id;
+  const T0 = '2026-01-01T00:00:00.000Z';
+  const T1 = '2026-01-02T00:00:00.000Z';
+
+  // dữ liệu: nhiều dòng trùng mốc thời gian (cạm bẫy của phân trang OFFSET hoặc chỉ theo thời gian)
+  d.exec('BEGIN');
+  for (let i = 0; i < 25; i++) d.prepare("INSERT INTO payments (id, user_id, kind, amount, method, status, ref, created_at) VALUES (?,?,?,?,?,?,?,?)").run(`pay-c-${i}`, custId, 'deposit', 1000 + i, 'cash', 'paid', `R${i}`, i < 20 ? T0 : T1);
+  for (let i = 0; i < 7; i++) d.prepare("INSERT INTO payments (id, user_id, kind, amount, method, status, ref, created_at) VALUES (?,?,?,?,?,?,?,?)").run(`pay-m-${i}`, mgrId, 'deposit', 5000, 'cash', 'paid', `M${i}`, T0);
+  for (let i = 0; i < 20; i++) d.prepare("INSERT INTO bookings (id, user_id, room_id, start_at, end_at, guests, status, total_estimate, deposit, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)").run(`bk-${i}`, custId, roomId, i < 14 ? T0 : T1, T1, 2, 'completed', 100000, 30000, T0);
+  for (let i = 0; i < 23; i++) d.prepare("INSERT INTO notifications (id, user_id, type, title, body, created_at) VALUES (?,?,?,?,?,?)").run(`nt-${i}`, custId, 'x', 't', 'b', T0);
+  for (let i = 0; i < 30; i++) d.prepare("INSERT INTO audit_logs (id, user_id, action, created_at) VALUES (?,?,?,?)").run(`au-${i}`, mgrId, 'test.page', T0);
+  d.exec('COMMIT');
+
+  const url = (path, limit, cursor) => `${path}${path.includes('?') ? '&' : '?'}limit=${limit}${cursor ? `&before=${encodeURIComponent(cursor)}` : ''}`;
+  const walk = async (path, key, token, limit) => {
+    const seen = [];
+    let cursor = null;
+    let pages = 0;
+    do {
+      const r = await call('GET', url(path, limit, cursor), { token });
+      assert.equal(r.status, 200);
+      assert.ok(r.body[key].length <= limit);
+      seen.push(...r.body[key]);
+      cursor = r.body.next_cursor;
+      pages++;
+      assert.ok(pages < 50, 'vòng lặp vô hạn');
+    } while (cursor);
+    return { seen, pages };
+  };
+  const check = async (path, key, token, limit, expected) => {
+    const { seen, pages } = await walk(path, key, token, limit);
+    const ids = seen.map((x) => x.id);
+    assert.equal(new Set(ids).size, ids.length, `${key}: trùng bản ghi`);
+    assert.equal(ids.length, expected, `${key}: sót hoặc thừa`);
+    assert.equal(pages, Math.ceil(expected / limit), `${key}: số trang`);
+    const all = (await call('GET', url(path, 100), { token })).body[key].map((x) => x.id); // 100 là trần nhỏ nhất giữa các danh sách
+    if (all.length === expected) assert.deepEqual(ids, all, `${key}: thứ tự khác khi không phân trang`);
+    return seen;
+  };
+
+  // khách chỉ thấy khoản thu của mình qua mọi trang
+  const pays = await check('/payments', 'payments', cust.access_token, 10, 25);
+  assert.ok(pays.every((p) => p.id.startsWith('pay-c-')));
+  const keyOf = (x) => `${x.created_at}|${x.id}`;
+  assert.deepEqual(pays.map(keyOf), [...pays.map(keyOf)].sort().reverse()); // giảm dần theo (thời gian, id)
+  const mgrPays = await walk('/payments', 'payments', A.manager, 10);
+  assert.ok(mgrPays.seen.length >= 32);
+  // số bản ghi chia hết cho limit: trang cuối không để lại con trỏ thừa
+  await check('/payments', 'payments', cust.access_token, 5, 25);
+  await check('/bookings', 'bookings', cust.access_token, 7, 20);
+  await check('/notifications', 'notifications', cust.access_token, 10, 23);
+  const aud = await walk('/audit?action=test.page', 'logs', A.manager, 12);
+  assert.equal(aud.seen.length, 30);
+  assert.equal(new Set(aud.seen.map((x) => x.id)).size, 30);
+  assert.equal(aud.pages, 3);
+
+  // không truyền before: trang đầu như trước, kèm next_cursor
+  const first = (await call('GET', '/payments?limit=10', { token: cust.access_token })).body;
+  assert.equal(first.payments.length, 10);
+  assert.ok(first.next_cursor);
+  assert.equal((await call('GET', '/payments?limit=200', { token: cust.access_token })).body.next_cursor, null);
+
+  // con trỏ sai: 400 ở cả bốn danh sách
+  const wrongShape = Buffer.from(JSON.stringify({ a: 1 })).toString('base64url');
+  for (const [path, tk] of [['/payments', cust.access_token], ['/bookings', cust.access_token], ['/notifications', cust.access_token], ['/audit', A.manager]]) {
+    for (const bad of ['abc', wrongShape, '%00']) assert.equal((await call('GET', `${path}?before=${bad}`, { token: tk })).status, 400, `${path} before=${bad}`);
+  }
+  // con trỏ lấy từ phiên của quản lý, dùng với phiên của khách: vẫn chỉ thấy dữ liệu của khách
+  const mgrFirst = (await call('GET', '/payments?limit=10', { token: A.manager })).body;
+  const leak = (await call('GET', `/payments?limit=100&before=${encodeURIComponent(mgrFirst.next_cursor)}`, { token: cust.access_token })).body.payments;
+  assert.ok(leak.every((p) => p.id.startsWith('pay-c-')));
+});

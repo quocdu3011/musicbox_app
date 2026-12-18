@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireRole, isStaff, requirePassword } from '../auth.js';
 import { badRequest, conflict, forbidden, notFound, uuid, nowIso, parse } from '../errors.js';
 import { audit } from '../audit.js';
+import { afterCursor, pageOf } from '../cursor.js';
 import { tx } from '../db.js';
 import {
   computeAmount, depositFor, CANCEL_FREE_HOURS, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES,
@@ -84,6 +85,7 @@ export default function bookingRoutes(db) {
         room_id: z.string().uuid().optional(),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         limit: z.coerce.number().int().min(1).max(200).default(100),
+        before: z.string().max(300).optional(),
       }),
       req.query,
     );
@@ -102,8 +104,11 @@ export default function bookingRoutes(db) {
       where.push('b.start_at >= ? AND b.start_at < ?');
       args.push(from, to);
     }
-    const sql = `${BOOKING_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.start_at DESC LIMIT ?`;
-    res.json({ bookings: db.prepare(sql).all(...args, q.limit) });
+    const cur = afterCursor(q.before, 'b.start_at', 'b.id');
+    if (cur.sql) { where.push(cur.sql); args.push(...cur.args); }
+    const sql = `${BOOKING_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY b.start_at DESC, b.id DESC LIMIT ?`;
+    const { rows, next_cursor } = pageOf(db.prepare(sql).all(...args, q.limit + 1), q.limit, 'start_at');
+    res.json({ bookings: rows, next_cursor });
   });
 
   r.get('/:id', (req, res) => {
