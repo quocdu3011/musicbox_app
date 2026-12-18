@@ -6,7 +6,7 @@ import type { RootStackParamList } from '../navigation';
 import type { Booking, Payment, Stay } from '../types';
 import { get, post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, confirm, useAction, useGet } from '../ui';
+import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
 import { BOOKING_STATUS, KIND_LABEL, METHOD_LABEL, fmtDateTime, fmtRange, money } from '../format';
 import { colors } from '../theme';
 
@@ -57,6 +57,7 @@ export function BookingsScreen() {
 export function BookingDetailScreen({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'BookingDetail'>) {
   const { user } = useAuth();
   const { busy, run } = useAction();
+  const { ask, node } = usePasswordPrompt();
   const { data, error, reload } = useGet<{ booking: Booking; payments: Payment[] }>(`/bookings/${route.params.id}`);
   const isStaff = user?.role !== 'customer';
   const isManager = user?.role === 'manager';
@@ -68,12 +69,18 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
       await reload();
     }, 'Đã ghi nhận tiền cọc, đơn được xác nhận.');
 
-  const cancel = (force = false) =>
-    run(async () => {
-      const r = await post<{ refunded: number }>(`/bookings/${route.params.id}/cancel`, { force_refund: force });
+  const cancel = async (force = false) => {
+    // Ép hoàn cọc là thao tác nhạy cảm: server yêu cầu nhập lại mật khẩu quản lý.
+    const confirmPw = force ? await ask('Xác nhận hoàn cọc ngoại lệ') : undefined;
+    if (force && !confirmPw) {
+      return;
+    }
+    await run(async () => {
+      const r = await post<{ refunded: number }>(`/bookings/${route.params.id}/cancel`, { force_refund: force, confirm_password: confirmPw });
       await reload();
       Alert.alert('Đã hủy đơn', r.refunded > 0 ? `Hoàn cọc ${money(r.refunded)}` : 'Không hoàn cọc (hủy sát giờ).');
     });
+  };
 
   const checkIn = () =>
     run(async () => {
@@ -98,6 +105,7 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
   }
   return (
     <Screen onRefresh={reload}>
+      {node}
       <Card>
         <Row style={{ justifyContent: 'space-between' }}>
           <T bold size={20}>Phòng {b.room_code}</T>

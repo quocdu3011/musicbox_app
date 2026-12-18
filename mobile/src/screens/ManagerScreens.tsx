@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import type { AuditLog, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet } from '../ui';
+import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
 import { ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isoDateVn, money, vnToIso } from '../format';
 import { colors } from '../theme';
 
@@ -126,14 +126,27 @@ export function AdminScreen() {
 function UsersTab() {
   const { user: me } = useAuth();
   const { busy, run } = useAction();
+  const { ask, node } = usePasswordPrompt();
   const { data, error, reload } = useGet<{ users: (User & { active: boolean })[] }>('/users');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [pw, setPw] = useState('');
   const [role, setRole] = useState<'staff' | 'manager'>('staff');
 
+  // Thao tác nhạy cảm: hỏi lại mật khẩu của chính quản lý rồi mới gọi server.
+  const sensitivePatch = async (id: string, body: object, title: string) => {
+    const pw = await ask(title);
+    if (pw) {
+      await run(async () => {
+        await patch(`/users/${id}`, { ...body, confirm_password: pw });
+        await reload();
+      });
+    }
+  };
+
   return (
     <>
+      {node}
       <H>Thêm nhân sự</H>
       <Card>
         <Field label="Họ tên" value={name} onChangeText={setName} autoCapitalize="words" />
@@ -147,13 +160,17 @@ function UsersTab() {
           title="Tạo tài khoản"
           loading={busy}
           disabled={!name || !email || pw.length < 8}
-          onPress={() =>
-            run(async () => {
-              await post('/users', { full_name: name.trim(), email: email.trim(), password: pw, role });
+          onPress={async () => {
+            const confirmPw = await ask('Xác nhận tạo tài khoản');
+            if (!confirmPw) {
+              return;
+            }
+            await run(async () => {
+              await post('/users', { full_name: name.trim(), email: email.trim(), password: pw, role, confirm_password: confirmPw });
               setName(''); setEmail(''); setPw('');
               await reload();
-            }, 'Đã tạo tài khoản.')
-          }
+            }, 'Đã tạo tài khoản.');
+          }}
         />
       </Card>
       <H>Người dùng</H>
@@ -173,14 +190,14 @@ function UsersTab() {
                 style={{ flex: 1 }}
                 variant={u.active ? 'secondary' : 'primary'}
                 title={u.active ? 'Khóa tài khoản' : 'Mở khóa'}
-                onPress={() => confirm(u.active ? 'Khóa tài khoản?' : 'Mở khóa?', u.full_name, () => run(async () => { await patch(`/users/${u.id}`, { active: !u.active }); await reload(); }))}
+                onPress={() => confirm(u.active ? 'Khóa tài khoản?' : 'Mở khóa?', u.full_name, () => sensitivePatch(u.id, { active: !u.active }, u.active ? 'Xác nhận khóa tài khoản' : 'Xác nhận mở khóa'))}
               />
               {u.role !== 'customer' ? (
                 <Button
                   style={{ flex: 1, marginLeft: 8 }}
                   variant="ghost"
                   title={u.role === 'manager' ? 'Hạ xuống NV' : 'Lên quản lý'}
-                  onPress={() => confirm('Đổi vai trò?', u.full_name, () => run(async () => { await patch(`/users/${u.id}`, { role: u.role === 'manager' ? 'staff' : 'manager' }); await reload(); }), true)}
+                  onPress={() => confirm('Đổi vai trò?', u.full_name, () => sensitivePatch(u.id, { role: u.role === 'manager' ? 'staff' : 'manager' }, 'Xác nhận đổi vai trò'), true)}
                 />
               ) : null}
             </Row>

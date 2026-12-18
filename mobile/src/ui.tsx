@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -231,7 +232,48 @@ export function confirm(title: string, message: string, onYes: () => void, dange
   ]);
 }
 
+/**
+ * Hộp thoại nhập lại mật khẩu để xác nhận thao tác nhạy cảm (MASVS AUTH-3).
+ * `ask(title)` trả về mật khẩu đã nhập, hoặc null nếu người dùng hủy. Phải render `node` trong màn hình.
+ */
+export function usePasswordPrompt() {
+  const [req, setReq] = useState<{ title: string; resolve: (v: string | null) => void } | null>(null);
+  const [value, setValue] = useState('');
+  const ask = useCallback(
+    (title: string) =>
+      new Promise<string | null>(resolve => {
+        setValue('');
+        setReq({ title, resolve });
+      }),
+    [],
+  );
+  const close = (v: string | null) => {
+    req?.resolve(v);
+    setReq(null);
+    setValue('');
+  };
+  const node = (
+    <Modal transparent animationType="fade" visible={!!req} onRequestClose={() => close(null)}>
+      <View style={styles.modalBack}>
+        <View style={styles.modalCard}>
+          <Text style={styles.h}>{req?.title}</Text>
+          <Field label="Nhập mật khẩu của bạn để xác nhận" value={value} onChangeText={setValue} secureTextEntry autoFocus />
+          <View style={styles.modalRow}>
+            <Button style={styles.modalBtn} variant="secondary" title="Hủy" onPress={() => close(null)} />
+            <Button style={styles.modalBtn} title="Xác nhận" disabled={!value} onPress={() => close(value)} />
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+  return { ask, node };
+}
+
 const styles = StyleSheet.create({
+  modalBack: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: 24 },
+  modalCard: { backgroundColor: colors.card, borderRadius: 14, padding: 16 },
+  modalRow: { flexDirection: 'row', gap: 8 },
+  modalBtn: { flex: 1 },
   screen: { flex: 1, backgroundColor: colors.bg },
   screenPad: { padding: 16, paddingBottom: 40 },
   card: {
