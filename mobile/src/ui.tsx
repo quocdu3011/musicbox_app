@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -203,6 +203,76 @@ export function useGet<T>(path: string | null) {
     }, [load]),
   );
   return { data, loading, error, reload: load };
+}
+
+/**
+ * Danh sách phân trang theo con trỏ của server (`before` / `next_cursor`).
+ * Đổi `path` (ví dụ đổi bộ lọc) thì tải lại từ đầu; phản hồi của yêu cầu cũ đến muộn bị bỏ qua.
+ */
+export function usePaged<T extends { id: string }>(path: string, key: string, pageSize = 30) {
+  const [items, setItems] = useState<T[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
+  const fetchingMore = useRef(false); // chốt đồng bộ: state loadingMore chưa kịp cập nhật khi bấm đúp
+  const url = useCallback(
+    (before?: string | null) => `${path}${path.includes('?') ? '&' : '?'}limit=${pageSize}${before ? `&before=${encodeURIComponent(before)}` : ''}`,
+    [path, pageSize],
+  );
+  const load = useCallback(async () => {
+    const me = ++seq.current;
+    setError(null);
+    try {
+      const r = await get<Record<string, unknown>>(url());
+      if (me === seq.current) {
+        setItems(r[key] as T[]);
+        setCursor((r.next_cursor as string | null) ?? null);
+      }
+    } catch (e) {
+      if (me === seq.current) {
+        setError(errorMessage(e));
+      }
+    } finally {
+      if (me === seq.current) {
+        setLoading(false);
+      }
+    }
+  }, [url, key]);
+  const more = useCallback(async () => {
+    if (!cursor || fetchingMore.current) {
+      return;
+    }
+    fetchingMore.current = true;
+    const me = seq.current;
+    setLoadingMore(true);
+    try {
+      const r = await get<Record<string, unknown>>(url(cursor));
+      if (me === seq.current) {
+        setItems(prev => {
+          const seen = new Set(prev.map(x => x.id));
+          return [...prev, ...(r[key] as T[]).filter(x => !seen.has(x.id))];
+        });
+        setCursor((r.next_cursor as string | null) ?? null);
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      fetchingMore.current = false;
+      setLoadingMore(false);
+    }
+  }, [cursor, url, key]);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
+  return { items, loading, loadingMore, error, reload: load, more, hasMore: cursor !== null };
+}
+
+export function LoadMore({ hasMore, loading, onPress }: { hasMore: boolean; loading: boolean; onPress: () => unknown }) {
+  return hasMore ? <Button title="Tải thêm" variant="secondary" loading={loading} onPress={onPress} /> : null;
 }
 
 // Số thông báo chưa đọc: poll định kỳ khi app đang hiện; màn hình thông báo gọi refreshUnread() sau khi đọc để huy hiệu đổi ngay.

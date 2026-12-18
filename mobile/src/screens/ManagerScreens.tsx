@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import type { AuditLog, MenuItem, Promo, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
+import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, LoadMore, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
 import { EXPENSE_LABEL, ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isValidDate, isValidHolidayDate, isoDateVn, money, vnToIso } from '../format';
 import { colors } from '../theme';
 
@@ -584,13 +584,13 @@ function PricesTab() {
 }
 
 function AuditTab() {
-  const { data, loading, error, reload } = useGet<{ logs: AuditLog[] }>('/audit?limit=100');
+  const { items, loading, loadingMore, error, reload, more, hasMore } = usePaged<AuditLog>('/audit', 'logs', 50);
   return (
     <>
-      <H>Nhật ký thao tác (100 gần nhất)</H>
+      <H>Nhật ký thao tác (mới nhất trước)</H>
       <Button title={loading ? 'Đang tải…' : 'Tải lại'} variant="secondary" onPress={reload} />
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      {data?.logs.map(l => (
+      {items.map(l => (
         <Card key={l.id}>
           <Row style={{ justifyContent: 'space-between' }}>
             <T bold size={13}>{l.action}</T>
@@ -600,6 +600,7 @@ function AuditTab() {
           {l.detail ? <T muted size={11}>{JSON.stringify(l.detail).slice(0, 160)}</T> : null}
         </Card>
       ))}
+      <LoadMore hasMore={hasMore} loading={loadingMore} onPress={more} />
     </>
   );
 }

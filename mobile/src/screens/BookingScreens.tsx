@@ -6,7 +6,7 @@ import type { RootStackParamList } from '../navigation';
 import type { Booking, Payment, Stay } from '../types';
 import { get, post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
+import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, LoadMore, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
 import { BOOKING_STATUS, KIND_LABEL, METHOD_LABEL, fmtDateTime, fmtRange, money } from '../format';
 import { colors } from '../theme';
 
@@ -23,7 +23,7 @@ export function BookingsScreen() {
   const nav = useNavigation<any>();
   const { user } = useAuth();
   const [status, setStatus] = useState('');
-  const { data, loading, error, reload } = useGet<{ bookings: Booking[] }>(`/bookings${status ? `?status=${status}` : ''}`);
+  const { items, loading, loadingMore, error, reload, more, hasMore } = usePaged<Booking>(`/bookings${status ? `?status=${status}` : ''}`, 'bookings');
   const isStaff = user?.role !== 'customer';
   return (
     <Screen onRefresh={reload} refreshing={loading}>
@@ -38,8 +38,8 @@ export function BookingsScreen() {
         ))}
       </Row>
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      {data && data.bookings.length === 0 ? <Empty text="Chưa có đơn đặt phòng" /> : null}
-      {data?.bookings.map(b => (
+      {!loading && items.length === 0 ? <Empty text="Chưa có đơn đặt phòng" /> : null}
+      {items.map(b => (
         <Card key={b.id} onPress={() => nav.navigate('BookingDetail', { id: b.id })}>
           <Row style={{ justifyContent: 'space-between' }}>
             <T bold size={16}>{b.room_code} · {b.room_type}</T>
@@ -50,6 +50,7 @@ export function BookingsScreen() {
           <T bold color={colors.primary}>{money(b.total_estimate)}</T>
         </Card>
       ))}
+      <LoadMore hasMore={hasMore} loading={loadingMore} onPress={more} />
     </Screen>
   );
 }
@@ -175,12 +176,12 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
 }
 
 export function PaymentsScreen() {
-  const { data, loading, error, reload } = useGet<{ payments: Payment[] }>('/payments');
+  const { items, loading, loadingMore, error, reload, more, hasMore } = usePaged<Payment>('/payments', 'payments');
   return (
     <Screen onRefresh={reload} refreshing={loading}>
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      {data && data.payments.length === 0 ? <Empty text="Chưa có giao dịch" /> : null}
-      {data?.payments.map(p => (
+      {!loading && items.length === 0 ? <Empty text="Chưa có giao dịch" /> : null}
+      {items.map(p => (
         <Card key={p.id}>
           <Row style={{ justifyContent: 'space-between' }}>
             <T bold>{KIND_LABEL[p.kind]}</T>
@@ -192,6 +193,7 @@ export function PaymentsScreen() {
           <T muted size={12}>{fmtDateTime(p.created_at)}</T>
         </Card>
       ))}
+      <LoadMore hasMore={hasMore} loading={loadingMore} onPress={more} />
     </Screen>
   );
 }
