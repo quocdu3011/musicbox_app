@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS price_rules (
   weekend_only INTEGER NOT NULL DEFAULT 0
 );
 
+-- date: 'YYYY-MM-DD' (một ngày) hoặc 'MM-DD' (lặp hằng năm), theo giờ địa phương UTC+7.
+CREATE TABLE IF NOT EXISTS holidays (
+  id TEXT PRIMARY KEY,
+  date TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  multiplier REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS bookings (
   id TEXT PRIMARY KEY,
   user_id TEXT REFERENCES users(id),

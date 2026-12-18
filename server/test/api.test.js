@@ -616,3 +616,45 @@ test('ensureColumn: thêm cột vào bảng cũ, giữ dữ liệu, chạy lại
   assert.deepEqual({ ...d.prepare('SELECT * FROM legacy').get() }, { id: '1', a: 'x', b: 7 });
   assert.equal(d.prepare("SELECT COUNT(*) AS n FROM pragma_table_info('legacy')").get().n, 3);
 });
+
+test('giá ngày lễ: đúng ngày (UTC+7), lặp hằng năm, lấy hệ số lớn nhất', () => {
+  const price = 120000;
+  const hol = (date, multiplier) => ({ date, multiplier, start_hour: 0, end_hour: 24, weekend_only: 0 });
+  const t = (iso) => Date.parse(iso);
+  // 23:45 ngày 1/9 (giờ VN) chưa phải lễ, 00:00 ngày 2/9 là lễ: 1 bước ×1 + 1 bước ×1.3
+  const edge = computeAmount(price, t('2026-09-01T16:45:00Z'), t('2026-09-01T17:15:00Z'), [hol('09-02', 1.3)]);
+  assert.equal(edge, 69000);
+  // lặp hằng năm và đúng một ngày cụ thể
+  const one = (start, rules) => computeAmount(price, t(start), t(start) + 3600000, rules);
+  const base = one('2027-09-02T03:00:00Z', []);
+  assert.equal(one('2027-09-02T03:00:00Z', [hol('09-02', 1.3)]), 156000);
+  assert.equal(one('2027-09-02T03:00:00Z', [hol('2026-09-02', 1.3)]), base); // ngày cụ thể năm khác thì không áp
+  assert.equal(one('2027-09-03T03:00:00Z', [hol('09-02', 1.3)]), base);
+  // trùng giờ cao điểm 1.25 (18-24) và cuối tuần 1.15: lấy lớn nhất, không nhân dồn
+  const peak = { start_hour: 18, end_hour: 24, multiplier: 1.25, weekend_only: 0 };
+  const wk = { start_hour: 0, end_hour: 24, multiplier: 1.15, weekend_only: 1 };
+  assert.equal(one('2026-09-02T13:00:00Z', [peak, wk, hol('09-02', 1.3)]), 156000); // 20:00 VN, thứ Tư
+  assert.equal(one('2026-09-02T13:00:00Z', [peak, wk, hol('09-02', 1.1)]), 150000); // lễ nhỏ hơn cao điểm
+});
+
+test('ngày lễ: quyền, kiểm tra ngày hợp lệ, trùng, và ảnh hưởng giá ước tính', async () => {
+  const body = { date: '07-04', name: 'Lễ thử', multiplier: 3 };
+  assert.equal((await api('POST', '/rooms/holidays', { token: tok.staff, body })).status, 403);
+  assert.equal((await api('GET', '/rooms/holidays', { token: tok.customer })).status, 200);
+  assert.equal((await api('POST', '/rooms/holidays', { token: tok.manager, body: { ...body, date: '02-30' } })).status, 400);
+  assert.equal((await api('POST', '/rooms/holidays', { token: tok.manager, body: { ...body, date: '2026-13-01' } })).status, 400);
+  assert.equal((await api('POST', '/rooms/holidays', { token: tok.manager, body: { ...body, multiplier: 6 } })).status, 400);
+  assert.equal((await api('POST', '/rooms/holidays', { token: tok.manager, body: { ...body, date: '02-29' } })).status, 201); // lặp hằng năm: chấp nhận 29/2
+  // giá ước tính tăng khi ngày đó là lễ
+  const day = new Date(Date.now() + 7 * 3600000 + 200 * 86400000).toISOString().slice(0, 10);
+  const slot = { start: `${day}T10:00:00+07:00`, end: `${day}T12:00:00+07:00` };
+  const est = async () => (await api('GET', `/rooms/availability?start=${encodeURIComponent(slot.start)}&end=${encodeURIComponent(slot.end)}`, { token: tok.customer })).body.rooms[0].price_estimate;
+  const before = await est();
+  const created = await api('POST', '/rooms/holidays', { token: tok.manager, body: { date: day, name: 'Lễ giá cao', multiplier: 3 } });
+  assert.equal(created.status, 201);
+  assert.equal((await api('POST', '/rooms/holidays', { token: tok.manager, body: { date: day, name: 'Trùng', multiplier: 2 } })).status, 409);
+  assert.ok((await est()) > before);
+  assert.equal((await api('DELETE', `/rooms/holidays/${created.body.id}`, { token: tok.manager })).status, 200);
+  assert.equal(await est(), before);
+  assert.equal((await api('DELETE', `/rooms/holidays/${created.body.id}`, { token: tok.manager })).status, 404);
+});

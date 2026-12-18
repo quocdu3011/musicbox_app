@@ -79,6 +79,37 @@ export default function roomRoutes(db) {
     res.json({ ok: true });
   });
 
+  // ---- Ngày lễ (hệ số giá, lấy hệ số lớn nhất khi trùng khung giờ/cuối tuần) ----
+  r.get('/holidays', (_req, res) => {
+    res.json({ holidays: db.prepare('SELECT * FROM holidays ORDER BY date').all() });
+  });
+
+  r.post('/holidays', manager, (req, res) => {
+    const b = parse(
+      z.object({
+        date: z.string().regex(/^(\d{4}-)?\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD hoặc MM-DD'),
+        name: z.string().min(1).max(60),
+        multiplier: z.number().min(0.5).max(5),
+      }),
+      req.body,
+    );
+    const [y, m, d] = b.date.length === 10 ? b.date.split('-').map(Number) : [2024, ...b.date.split('-').map(Number)]; // 2024 nhuận: 02-29 hợp lệ
+    const t = new Date(Date.UTC(y, m - 1, d));
+    if (t.getUTCFullYear() !== y || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) throw badRequest('Ngày không tồn tại');
+    if (db.prepare('SELECT 1 FROM holidays WHERE date = ?').get(b.date)) throw conflict('Ngày lễ này đã có');
+    const id = uuid();
+    db.prepare('INSERT INTO holidays (id, date, name, multiplier) VALUES (?,?,?,?)').run(id, b.date, b.name, b.multiplier);
+    audit(db, req, 'holiday.create', 'holiday', id, b);
+    res.status(201).json({ id });
+  });
+
+  r.delete('/holidays/:id', manager, (req, res) => {
+    const info = db.prepare('DELETE FROM holidays WHERE id = ?').run(req.params.id);
+    if (!info.changes) throw notFound('Không tìm thấy ngày lễ');
+    audit(db, req, 'holiday.delete', 'holiday', req.params.id);
+    res.json({ ok: true });
+  });
+
   // ---- Phòng ----
   r.get('/', (_req, res) => {
     const rooms = db

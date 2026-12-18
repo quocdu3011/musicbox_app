@@ -20,10 +20,12 @@ function multiplierAt(ms, rules) {
   const local = new Date(ms + VN_OFFSET_MS);
   const hour = local.getUTCHours() + local.getUTCMinutes() / 60;
   const dow = local.getUTCDay(); // 0 = CN, 6 = T7
+  const ymd = local.toISOString().slice(0, 10);
   const weekend = dow === 0 || dow === 6;
   let m = 1;
   for (const r of rules) {
     if (r.weekend_only && !weekend) continue;
+    if (r.date && r.date !== ymd && r.date !== ymd.slice(5)) continue; // ngày lễ: đúng ngày hoặc lặp hằng năm (MM-DD)
     if (hour >= r.start_hour && hour < r.end_hour) m = Math.max(m, r.multiplier);
   }
   return m;

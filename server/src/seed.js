@@ -39,6 +39,9 @@ export function seed(db) {
     db.prepare('INSERT INTO price_rules (id, name, start_hour, end_hour, multiplier, weekend_only) VALUES (?,?,?,?,?,?)').run(uuid(), name, s, e, m, w);
   rule('Giờ cao điểm tối', 18, 24, 1.25, 0);
   rule('Cuối tuần', 0, 24, 1.15, 1);
+  for (const [date, name] of [['01-01', 'Tết Dương lịch'], ['04-30', 'Giải phóng miền Nam'], ['05-01', 'Quốc tế Lao động'], ['09-02', 'Quốc khánh']]) {
+    db.prepare('INSERT INTO holidays (id, date, name, multiplier) VALUES (?,?,?,?)').run(uuid(), date, name, 1.3);
+  } // Tết âm lịch thay đổi mỗi năm: quản lý tự nhập ngày cụ thể
 
   const menu = [
     ['Bia Tiger (lon)', 'drink', 25000, 200],

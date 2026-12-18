@@ -4,7 +4,7 @@ import type { AuditLog, MenuItem, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, confirm, useAction, useGet, usePasswordPrompt } from '../ui';
-import { ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isoDateVn, money, vnToIso } from '../format';
+import { ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isValidHolidayDate, isoDateVn, money, vnToIso } from '../format';
 import { colors } from '../theme';
 
 interface Summary {
@@ -369,7 +369,12 @@ function PricesTab() {
   const { busy, run } = useAction();
   const types = useGet<{ room_types: RoomType[] }>('/rooms/types');
   const rules = useGet<{ price_rules: { id: string; name: string; start_hour: number; end_hour: number; multiplier: number; weekend_only: number }[] }>('/rooms/price-rules');
+  const holidays = useGet<{ holidays: { id: string; date: string; name: string; multiplier: number }[] }>('/rooms/holidays');
   const [edit, setEdit] = useState<Record<string, string>>({});
+  const [hDate, setHDate] = useState('');
+  const [hName, setHName] = useState('');
+  const [hMult, setHMult] = useState('1.3');
+  const hMultNum = Number(hMult);
   return (
     <>
       <H>Đơn giá theo loại phòng</H>
@@ -401,6 +406,37 @@ function PricesTab() {
             <T bold color={colors.primary}>×{r.multiplier}</T>
           </Row>
           <Button title="Xóa" variant="ghost" onPress={() => confirm('Xóa quy tắc giá?', r.name, () => run(async () => { await del(`/rooms/price-rules/${r.id}`); await rules.reload(); }), true)} />
+        </Card>
+      ))}
+      <H>Ngày lễ</H>
+      <Card>
+        <T muted>Nhập YYYY-MM-DD cho một ngày, hoặc MM-DD để lặp hằng năm. Tết âm lịch cần nhập ngày cụ thể mỗi năm. Khi trùng giờ cao điểm hoặc cuối tuần, hệ số lớn nhất được áp dụng.</T>
+        <Field label="Ngày (vd. 09-02 hoặc 2027-02-06)" value={hDate} onChangeText={setHDate} keyboardType="numbers-and-punctuation" maxLength={10} />
+        <Field label="Tên ngày lễ" value={hName} onChangeText={setHName} autoCapitalize="sentences" maxLength={60} />
+        <Field label="Hệ số (0.5 – 5)" value={hMult} onChangeText={setHMult} keyboardType="decimal-pad" />
+        <Button
+          title="Thêm ngày lễ"
+          loading={busy}
+          disabled={!isValidHolidayDate(hDate) || !hName.trim() || !(hMultNum >= 0.5 && hMultNum <= 5)}
+          onPress={() =>
+            run(async () => {
+              await post('/rooms/holidays', { date: hDate.trim(), name: hName.trim(), multiplier: hMultNum });
+              setHDate(''); setHName('');
+              await holidays.reload();
+            }, 'Đã thêm ngày lễ.')
+          }
+        />
+      </Card>
+      {holidays.data?.holidays.map(h => (
+        <Card key={h.id}>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <View style={{ flex: 1 }}>
+              <T bold>{h.name}</T>
+              <T muted>{h.date.length === 5 ? `${h.date} (hằng năm)` : h.date}</T>
+            </View>
+            <T bold color={colors.primary}>×{h.multiplier}</T>
+          </Row>
+          <Button title="Xóa" variant="ghost" onPress={() => confirm('Xóa ngày lễ?', h.name, () => run(async () => { await del(`/rooms/holidays/${h.id}`); await holidays.reload(); }), true)} />
         </Card>
       ))}
     </>

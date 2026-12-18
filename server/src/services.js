@@ -11,8 +11,11 @@ export const BOOKING_SELECT = `
   JOIN room_types rt ON rt.id = r.room_type_id
   LEFT JOIN users u ON u.id = b.user_id`;
 
+/** Quy tắc giá: khung giờ/cuối tuần + ngày lễ (đưa về cùng dạng để pricing.js xử lý một chỗ). */
 export function getRules(db) {
-  return db.prepare('SELECT * FROM price_rules').all();
+  const holidays = db.prepare('SELECT name, date, multiplier FROM holidays').all()
+    .map((h) => ({ ...h, start_hour: 0, end_hour: 24, weekend_only: 0 }));
+  return [...db.prepare('SELECT * FROM price_rules').all(), ...holidays];
 }
 
 export function getBookingOr404(db, id) {

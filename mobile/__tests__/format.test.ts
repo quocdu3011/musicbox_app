@@ -32,3 +32,10 @@ describe('billBreakdown', () => {
     expect(billBreakdown(50000, 90000).room).toBe(0);
   });
 });
+
+import { isValidHolidayDate } from '../src/format';
+
+describe('isValidHolidayDate', () => {
+  test.each(['09-02', '02-29', '2027-02-06', '12-31'])('%s hợp lệ', d => expect(isValidHolidayDate(d)).toBe(true));
+  test.each(['02-30', '13-01', '2027-02-29', '2026-9-2', '', 'abc', '09/02', '00-10'])('%s không hợp lệ', d => expect(isValidHolidayDate(d)).toBe(false));
+});

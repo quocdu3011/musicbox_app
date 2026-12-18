@@ -102,3 +102,16 @@ export function billBreakdown(total: number | null | undefined, itemsTotal: numb
   const items = itemsTotal ?? 0;
   return { room: Math.max((total ?? 0) - items, 0), items, total: total ?? 0 };
 }
+
+/** Ngày lễ nhập tay: 'YYYY-MM-DD' (một ngày) hoặc 'MM-DD' (lặp hằng năm); phải là ngày có thật (02-29 chấp nhận). */
+export function isValidHolidayDate(s: string): boolean {
+  const m = /^(?:(\d{4})-)?(\d{2})-(\d{2})$/.exec(s.trim());
+  if (!m) {
+    return false;
+  }
+  const y = m[1] ? Number(m[1]) : 2024; // 2024 là năm nhuận
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
+}
