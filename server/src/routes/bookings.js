@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole, isStaff } from '../auth.js';
+import { requireRole, isStaff, requirePassword } from '../auth.js';
 import { badRequest, conflict, forbidden, notFound, uuid, nowIso, parse } from '../errors.js';
 import { audit } from '../audit.js';
 import { tx } from '../db.js';
@@ -137,7 +137,8 @@ export default function bookingRoutes(db) {
 
   // Hủy đơn. Hủy trước giờ bắt đầu ≥ 2 giờ được hoàn cọc; quản lý có thể ép hoàn.
   r.post('/:id/cancel', (req, res) => {
-    const body = parse(z.object({ force_refund: z.boolean().default(false) }), req.body ?? {});
+    const body = parse(z.object({ force_refund: z.boolean().default(false), confirm_password: z.string().max(100).optional() }), req.body ?? {});
+    if (body.force_refund && req.user.role === 'manager') requirePassword(db, req, body.confirm_password);
     const b = getBookingOr404(db, req.params.id);
     if (!canSee(req.user, b)) throw notFound('Không tìm thấy đơn đặt phòng');
     if (!['pending', 'confirmed'].includes(b.status)) throw conflict('Chỉ hủy được đơn đang chờ hoặc đã xác nhận');

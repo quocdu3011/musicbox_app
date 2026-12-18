@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireRole } from '../auth.js';
+import { requireRole, requirePassword } from '../auth.js';
 import { conflict, notFound, parse } from '../errors.js';
 import { audit } from '../audit.js';
 import { tx } from '../db.js';
@@ -21,7 +21,8 @@ export default function paymentRoutes(db) {
 
   // Hoàn tiền thủ công: chỉ quản lý
   r.post('/:id/refund', requireRole('manager'), (req, res) => {
-    const body = parse(z.object({ reason: z.string().min(3).max(200) }), req.body);
+    const body = parse(z.object({ reason: z.string().min(3).max(200), password: z.string().max(100).optional() }), req.body);
+    requirePassword(db, req, body.password);
     const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
     if (!p) throw notFound('Không tìm thấy giao dịch');
     if (p.kind === 'refund') throw conflict('Không thể hoàn một giao dịch hoàn tiền');

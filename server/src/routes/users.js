@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { hashPassword, publicUser } from '../auth.js';
+import { hashPassword, publicUser, requirePassword } from '../auth.js';
 import { badRequest, conflict, notFound, uuid, nowIso, parse } from '../errors.js';
 import { audit } from '../audit.js';
 
@@ -24,9 +24,11 @@ export default function userRoutes(db) {
         phone: z.string().max(20).optional(),
         password: z.string().min(8).max(100),
         role: z.enum(['staff', 'manager']),
+        confirm_password: z.string().max(100).optional(),
       }),
       req.body,
     );
+    requirePassword(db, req, b.confirm_password);
     const email = b.email.toLowerCase();
     if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw conflict('Email đã được sử dụng');
     const id = uuid();
@@ -45,9 +47,11 @@ export default function userRoutes(db) {
         phone: z.string().max(20).optional(),
         role: z.enum(['customer', 'staff', 'manager']).optional(),
         active: z.boolean().optional(),
+        confirm_password: z.string().max(100).optional(),
       }),
       req.body,
     );
+    if (b.role !== undefined || b.active !== undefined) requirePassword(db, req, b.confirm_password);
     const target = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
     if (!target) throw notFound('Không tìm thấy người dùng');
     if (target.id === req.user.id && (b.role !== undefined || b.active === false)) {
@@ -60,7 +64,8 @@ export default function userRoutes(db) {
     if (b.active === false || (b.role && b.role !== target.role)) {
       db.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?').run(target.id);
     }
-    audit(db, req, 'user.update', 'user', target.id, { before: { role: target.role, active: !!target.active }, change: b });
+    const { confirm_password: _omit, ...change } = b;
+    audit(db, req, 'user.update', 'user', target.id, { before: { role: target.role, active: !!target.active }, change });
     res.json({ ok: true });
   });
 

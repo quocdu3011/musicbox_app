@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { forbidden, unauthorized, uuid, nowIso } from './errors.js';
+import { ipGuard, ipFail } from './ratelimit.js';
 
 export const config = {
   jwtSecret: process.env.JWT_SECRET || 'dev-only-secret-change-me',
@@ -74,3 +75,17 @@ export const requireRole =
   };
 
 export const isStaff = (u) => u.role === 'staff' || u.role === 'manager';
+
+/**
+ * Xác nhận lại mật khẩu của người đang thao tác (MASVS AUTH-3) cho việc nhạy cảm:
+ * hoàn tiền, tạo/khóa tài khoản, đổi vai trò. Trả 403 (không phải 401, để app không tự refresh token).
+ * Sai mật khẩu tính vào giới hạn theo IP, nên token bị đánh cắp không dò mật khẩu qua đây được.
+ */
+export function requirePassword(db, req, password) {
+  ipGuard(db, req.ip);
+  const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  if (!password || !row || !verifyPassword(password, row.password_hash)) {
+    ipFail(db, req.ip);
+    throw forbidden('Cần nhập đúng mật khẩu của bạn để xác nhận thao tác này');
+  }
+}

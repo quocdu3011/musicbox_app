@@ -219,7 +219,7 @@ test('hoàn tiền thủ công không hoàn lại khoản cọc đã hoàn khi h
   await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
   assert.equal((await api('POST', `/bookings/${b.id}/cancel`, { token: tok.customer, body: {} })).body.refunded, b.deposit);
   const dep = db.prepare("SELECT id FROM payments WHERE booking_id = ? AND kind = 'deposit'").get(b.id);
-  const r = await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { reason: 'Hoàn lần hai' } });
+  const r = await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { password: DEMO.manager.password, reason: 'Hoàn lần hai' } });
   assert.equal(r.status, 409);
   const refunds = db.prepare("SELECT COUNT(*) AS n FROM payments WHERE booking_id = ? AND kind = 'refund'").get(b.id).n;
   assert.equal(refunds, 1);
@@ -255,11 +255,11 @@ test('ca làm: mở ca, thu tiền, đóng ca có tổng kết', async () => {
 test('quản lý: tạo nhân viên, khóa tài khoản thì không đăng nhập được; hoàn tiền thủ công', async () => {
   const created = await api('POST', '/users', {
     token: tok.manager,
-    body: { full_name: 'NV Mới', email: 'nv2@musicbox.test', password: 'Nhanvien123', role: 'staff' },
+    body: { full_name: 'NV Mới', email: 'nv2@musicbox.test', password: 'Nhanvien123', role: 'staff', confirm_password: DEMO.manager.password },
   });
   assert.equal(created.status, 201);
   assert.ok(await login({ email: 'nv2@musicbox.test', password: 'Nhanvien123' }));
-  assert.equal((await api('PATCH', `/users/${created.body.id}`, { token: tok.manager, body: { active: false } })).status, 200);
+  assert.equal((await api('PATCH', `/users/${created.body.id}`, { token: tok.manager, body: { active: false, confirm_password: DEMO.manager.password } })).status, 200);
   assert.equal((await api('POST', '/auth/login', { body: { email: 'nv2@musicbox.test', password: 'Nhanvien123' } })).status, 401);
 
   const payments = (await api('GET', '/payments', { token: tok.manager })).body.payments;
@@ -267,8 +267,8 @@ test('quản lý: tạo nhân viên, khóa tài khoản thì không đăng nhậ
     (p) => p.kind === 'deposit' && !payments.some((q) => q.kind === 'refund' && q.booking_id === p.booking_id),
   );
   assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.staff, body: { reason: 'thử' } })).status, 403);
-  assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.manager, body: { reason: 'Khách khiếu nại' } })).status, 201);
-  assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.manager, body: { reason: 'Khách khiếu nại' } })).status, 409);
+  assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.manager, body: { password: DEMO.manager.password, reason: 'Khách khiếu nại' } })).status, 201);
+  assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.manager, body: { password: DEMO.manager.password, reason: 'Khách khiếu nại' } })).status, 409);
 });
 
 test('dữ liệu sai: id không phải uuid, JSON hỏng, thời gian quá khứ', async () => {
@@ -344,13 +344,13 @@ test('hoàn tiền thủ công: hủy sát giờ (mất cọc) thì quản lý h
   await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
   assert.equal((await api('POST', `/bookings/${b.id}/cancel`, { token: tok.customer, body: {} })).body.refunded, 0);
   const dep = db.prepare("SELECT id, amount FROM payments WHERE booking_id = ? AND kind = 'deposit'").get(b.id);
-  assert.equal((await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { reason: 'Ngoại lệ' } })).status, 201);
+  assert.equal((await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { password: DEMO.manager.password, reason: 'Ngoại lệ' } })).status, 201);
   const total = db.prepare("SELECT SUM(amount) AS s FROM payments WHERE booking_id = ? AND kind = 'refund'").get(b.id).s;
   assert.equal(total, dep.amount);
-  assert.equal((await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { reason: 'Lần hai' } })).status, 409);
+  assert.equal((await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { password: DEMO.manager.password, reason: 'Lần hai' } })).status, 409);
   // không hoàn một khoản hoàn tiền
   const rf = db.prepare("SELECT id FROM payments WHERE booking_id = ? AND kind = 'refund'").get(b.id);
-  assert.equal((await api('POST', `/payments/${rf.id}/refund`, { token: tok.manager, body: { reason: 'Hoàn khoản hoàn' } })).status, 409);
+  assert.equal((await api('POST', `/payments/${rf.id}/refund`, { token: tok.manager, body: { password: DEMO.manager.password, reason: 'Hoàn khoản hoàn' } })).status, 409);
 });
 
 test('giới hạn IP: hết cửa sổ thì được thử lại, và IP bị chặn thì đúng mật khẩu cũng bị từ chối', async () => {
@@ -446,4 +446,43 @@ test('dọn đơn quá hạn: pending hết giữ chỗ bị hủy, confirmed no
   assert.equal((await api('POST', `/stays/check-in/${noShow.id}`, { token: tok.staff })).status, 409);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('booking.expire','booking.no_show')").get().n, 2);
   assert.deepEqual(expireBookings(db), { expired: 0, noShow: 0 }); // chạy lại không đổi gì
+});
+
+test('xác nhận lại mật khẩu cho thao tác nhạy cảm: thiếu/sai thì 403 và không thực hiện', async () => {
+  const sensitive = async (path, method, body) => ({
+    none: (await api(method, path, { token: tok.manager, body })).status,
+    wrong: (await api(method, path, { token: tok.manager, body: { ...body, confirm_password: 'sai-mat-khau', password: 'sai-mat-khau' } })).status,
+  });
+  // tạo tài khoản
+  const create = await sensitive('/users', 'POST', { full_name: 'NV Ba', email: 'nv3@musicbox.test', password: 'Nhanvien123', role: 'staff' });
+  assert.deepEqual(create, { none: 403, wrong: 403 });
+  assert.equal(db.prepare('SELECT 1 FROM users WHERE email = ?').get('nv3@musicbox.test'), undefined);
+  // đổi vai trò / khóa tài khoản
+  const staffId = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.staff.email).id;
+  assert.deepEqual(await sensitive(`/users/${staffId}`, 'PATCH', { role: 'manager' }), { none: 403, wrong: 403 });
+  assert.deepEqual(await sensitive(`/users/${staffId}`, 'PATCH', { active: false }), { none: 403, wrong: 403 });
+  assert.equal(db.prepare('SELECT role, active FROM users WHERE id = ?').get(staffId).role, 'staff');
+  // sửa họ tên không phải thao tác nhạy cảm nên không cần mật khẩu
+  assert.equal((await api('PATCH', `/users/${staffId}`, { token: tok.manager, body: { full_name: 'Nhân Viên Một' } })).status, 200);
+  // hoàn tiền thủ công
+  const dep = db.prepare("SELECT id FROM payments WHERE kind = 'deposit' ORDER BY created_at DESC").get();
+  assert.deepEqual(await sensitive(`/payments/${dep.id}/refund`, 'POST', { reason: 'Thử nghiệm' }), { none: 403, wrong: 403 });
+  // hủy ép hoàn cọc của quản lý
+  const room = (await api('GET', '/rooms', { token: tok.customer })).body.rooms.find((r) => r.code === 'V02');
+  const b = (await api('POST', '/bookings', {
+    token: tok.customer, body: { room_id: room.id, start_at: inMinutes(60 * 120), end_at: inMinutes(60 * 121), guests: 2 },
+  })).body.booking;
+  await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
+  assert.deepEqual(await sensitive(`/bookings/${b.id}/cancel`, 'POST', { force_refund: true }), { none: 403, wrong: 403 });
+  assert.equal(db.prepare('SELECT status FROM bookings WHERE id = ?').get(b.id).status, 'confirmed');
+  // hủy thường không cần mật khẩu
+  assert.equal((await api('POST', `/bookings/${b.id}/cancel`, { token: tok.manager, body: {} })).status, 200);
+  // mật khẩu đúng thì hoàn thành công, và mật khẩu không bị ghi vào audit log
+  const ok = await api('PATCH', `/users/${staffId}`, { token: tok.manager, body: { active: true, confirm_password: DEMO.manager.password } });
+  assert.equal(ok.status, 200);
+  const detail = db.prepare("SELECT detail FROM audit_logs WHERE action = 'user.update' ORDER BY created_at DESC").get().detail;
+  assert.ok(!detail.includes(DEMO.manager.password) && !detail.includes('confirm_password'));
+  // sai mật khẩu bị tính vào giới hạn IP
+  assert.ok(db.prepare('SELECT SUM(fails) AS n FROM login_ip_attempts').get().n >= 8);
+  db.prepare('DELETE FROM login_ip_attempts').run();
 });
