@@ -4,7 +4,7 @@ import { requireRole, requirePassword } from '../auth.js';
 import { conflict, notFound, parse } from '../errors.js';
 import { audit } from '../audit.js';
 import { tx } from '../db.js';
-import { recordPayment } from '../services.js';
+import { recordPayment, notify, vnd } from '../services.js';
 
 export default function paymentRoutes(db) {
   const r = Router();
@@ -43,6 +43,10 @@ export default function paymentRoutes(db) {
       return { id: refundId, amount: remaining };
     });
     audit(db, req, 'payment.refund', 'payment', p.id, { amount, reason: body.reason });
+    notify(db, p.user_id, {
+      type: 'payment.refund', title: 'Đã hoàn tiền', body: `Bạn được hoàn ${vnd(amount)}. Lý do: ${body.reason}`,
+      entity: 'payment', entityId: p.id, dedupe: `refund:${id}`,
+    });
     res.status(201).json({ refund_id: id });
   });
 

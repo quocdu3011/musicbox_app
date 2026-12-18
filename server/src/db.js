@@ -142,6 +142,21 @@ CREATE TABLE IF NOT EXISTS stay_items (
 );
 CREATE INDEX IF NOT EXISTS idx_stay_items_stay ON stay_items(stay_id);
 
+-- dedupe_key chống tạo trùng khi job quét chạy lại (INSERT OR IGNORE).
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  entity TEXT,
+  entity_id TEXT,
+  read_at TEXT,
+  created_at TEXT NOT NULL,
+  dedupe_key TEXT UNIQUE
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
+
 CREATE TABLE IF NOT EXISTS login_ip_attempts (
   ip TEXT PRIMARY KEY,
   fails INTEGER NOT NULL DEFAULT 0,

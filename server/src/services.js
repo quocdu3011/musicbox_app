@@ -91,17 +91,66 @@ export function expireBookings(db, now = Date.now()) {
   const noShowCutoff = new Date(now - NO_SHOW_GRACE_MINUTES * 60000).toISOString();
   return tx(db, () => {
     const cancel = db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ? AND status = ?");
-    const sweep = (sql, cutoff, from, action) => {
-      const ids = db.prepare(sql).all(cutoff).map((r) => r.id);
-      for (const id of ids) {
-        cancel.run(id, from);
-        audit(db, null, action, 'booking', id);
+    const sweep = (sql, cutoff, from, action, message) => {
+      const rows = db.prepare(sql).all(cutoff);
+      for (const b of rows) {
+        cancel.run(b.id, from);
+        audit(db, null, action, 'booking', b.id);
+        notify(db, b.user_id, {
+          type: action, title: 'Đơn đặt phòng đã bị hủy', body: message(b), entity: 'booking', entityId: b.id, dedupe: `${action}:${b.id}`,
+        });
       }
-      return ids.length;
+      return rows.length;
     };
+    const base = 'SELECT b.id, b.user_id, b.start_at, r.code FROM bookings b JOIN rooms r ON r.id = b.room_id';
     return {
-      expired: sweep("SELECT id FROM bookings WHERE status = 'pending' AND created_at <= ?", pendingCutoff, 'pending', 'booking.expire'),
-      noShow: sweep("SELECT id FROM bookings WHERE status = 'confirmed' AND start_at <= ?", noShowCutoff, 'confirmed', 'booking.no_show'),
+      expired: sweep(`${base} WHERE b.status = 'pending' AND b.created_at <= ?`, pendingCutoff, 'pending', 'booking.expire',
+        (b) => `Đơn phòng ${b.code} lúc ${vnTime(b.start_at)} đã hết thời gian giữ chỗ vì chưa thanh toán cọc.`),
+      noShow: sweep(`${base} WHERE b.status = 'confirmed' AND b.start_at <= ?`, noShowCutoff, 'confirmed', 'booking.no_show',
+        (b) => `Đơn phòng ${b.code} lúc ${vnTime(b.start_at)} bị hủy do quá ${NO_SHOW_GRACE_MINUTES} phút chưa đến; tiền cọc không được hoàn.`),
     };
   });
+}
+
+export const vnd = (n) => `${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}đ`;
+/** Giờ địa phương UTC+7, dạng "19:30 05/09". */
+export const vnTime = (iso) => {
+  const d = new Date(Date.parse(iso) + 7 * 3600000).toISOString();
+  return `${d.slice(11, 16)} ${d.slice(8, 10)}/${d.slice(5, 7)}`;
+};
+
+/** Ghi thông báo cho một người dùng. `dedupe` giống nhau thì chỉ ghi một lần. Không có người nhận thì bỏ qua. */
+export function notify(db, userId, { type, title, body, entity = null, entityId = null, dedupe = null }) {
+  if (!userId) return false;
+  const r = db
+    .prepare(
+      `INSERT OR IGNORE INTO notifications (id, user_id, type, title, body, entity, entity_id, created_at, dedupe_key)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(uuid(), userId, type, title, body, entity, entityId, nowIso(), dedupe);
+  return r.changes > 0;
+}
+
+export const REMINDER_MINUTES = 60;
+
+/** Nhắc khách có đơn đã xác nhận sắp bắt đầu trong REMINDER_MINUTES phút. Chạy lại nhiều lần không tạo trùng. */
+export function sendReminders(db, now = Date.now()) {
+  const rows = db
+    .prepare(
+      `SELECT b.id, b.user_id, b.start_at, r.code FROM bookings b JOIN rooms r ON r.id = b.room_id
+       WHERE b.status = 'confirmed' AND b.user_id IS NOT NULL AND b.start_at > ? AND b.start_at <= ?`,
+    )
+    .all(new Date(now).toISOString(), new Date(now + REMINDER_MINUTES * 60000).toISOString());
+  let sent = 0;
+  for (const b of rows) {
+    sent += notify(db, b.user_id, {
+      type: 'booking.reminder',
+      title: 'Sắp đến giờ hát',
+      body: `Phòng ${b.code} của bạn bắt đầu lúc ${vnTime(b.start_at)}.`,
+      entity: 'booking',
+      entityId: b.id,
+      dedupe: `reminder:${b.id}`,
+    });
+  }
+  return sent;
 }

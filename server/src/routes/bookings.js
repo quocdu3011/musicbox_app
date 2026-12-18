@@ -8,7 +8,7 @@ import {
   computeAmount, depositFor, CANCEL_FREE_HOURS, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES,
 } from '../pricing.js';
 import {
-  BOOKING_SELECT, getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld, canSee,
+  BOOKING_SELECT, getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld, canSee, notify, vnd, vnTime,
 } from '../services.js';
 
 const iso = z.string().datetime({ offset: true });
@@ -132,6 +132,11 @@ export default function bookingRoutes(db) {
       return pid;
     });
     audit(db, req, 'payment.deposit', 'booking', b.id, { amount: b.deposit, method: body.method });
+    notify(db, b.user_id, {
+      type: 'booking.confirmed', title: 'Đặt phòng thành công',
+      body: `Phòng ${b.room_code} lúc ${vnTime(b.start_at)} đã được xác nhận. Đã nhận cọc ${vnd(b.deposit)}.`,
+      entity: 'booking', entityId: b.id, dedupe: `confirmed:${b.id}`,
+    });
     res.json({ booking: getBookingOr404(db, b.id), payment_id: paymentId });
   });
 
@@ -155,6 +160,19 @@ export default function bookingRoutes(db) {
       }
     });
     audit(db, req, 'booking.cancel', 'booking', b.id, { refunded, deposit_held: held });
+    if (b.user_id && b.user_id !== req.user.id) {
+      notify(db, b.user_id, {
+        type: 'booking.cancelled', title: 'Đơn đặt phòng đã bị hủy',
+        body: `Đơn phòng ${b.room_code} lúc ${vnTime(b.start_at)} đã được nhân viên hủy.`,
+        entity: 'booking', entityId: b.id, dedupe: `cancelled:${b.id}`,
+      });
+    }
+    if (refunded > 0) {
+      notify(db, b.user_id, {
+        type: 'payment.refund', title: 'Đã hoàn tiền cọc', body: `Bạn được hoàn ${vnd(refunded)} tiền cọc đơn phòng ${b.room_code}.`,
+        entity: 'booking', entityId: b.id, dedupe: `refund:cancel:${b.id}`,
+      });
+    }
     res.json({ booking: getBookingOr404(db, b.id), refunded });
   });
 

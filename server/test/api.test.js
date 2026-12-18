@@ -11,7 +11,7 @@ import { createApp } from '../src/app.js';
 import { seed, DEMO } from '../src/seed.js';
 import { computeAmount } from '../src/pricing.js';
 import { sha256 } from '../src/auth.js';
-import { expireBookings } from '../src/services.js';
+import { expireBookings, notify, sendReminders } from '../src/services.js';
 
 let server, base, db;
 const tok = {};
@@ -698,4 +698,104 @@ test('đệm dọn phòng: không gia hạn được lấn vào đệm của đ�
   await api('POST', `/bookings/${next.body.booking.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
   assert.equal((await api('POST', `/stays/${stay.id}/extend`, { token: tok.staff, body: { minutes: 30 } })).status, 200); // kết thúc cách đơn kế 20 phút, đủ đệm 15
   assert.equal((await api('POST', `/stays/${stay.id}/extend`, { token: tok.staff, body: { minutes: 15 } })).status, 409); // lấn vào đệm
+});
+
+const notesOf = (userId, type) =>
+  db.prepare('SELECT * FROM notifications WHERE user_id = ?' + (type ? ' AND type = ?' : '')).all(...(type ? [userId, type] : [userId]));
+
+test('thông báo: cọc, hủy bởi nhân viên, hoàn cọc, hoàn tay đều tới đúng khách, không trùng', async () => {
+  const custId = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.customer.email).id;
+  const room = (await api('GET', '/rooms', { token: tok.customer })).body.rooms.find((r) => r.code === 'S01');
+  const mk = async () => {
+    const b = (await api('POST', '/bookings', {
+      token: tok.customer, body: { room_id: room.id, start_at: inMinutes(60 * 300), end_at: inMinutes(60 * 301), guests: 2 },
+    })).body.booking;
+    return b;
+  };
+  const before = notesOf(custId).length;
+  const b = await mk();
+  assert.equal(notesOf(custId).length, before); // tạo đơn chưa có thông báo
+  // nhân viên thu cọc hộ: khách vẫn được báo
+  await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.staff, body: { method: 'cash' } });
+  assert.equal(notesOf(custId, 'booking.confirmed').filter((n) => n.entity_id === b.id).length, 1);
+  // nhân viên hủy (còn xa nên được hoàn cọc): báo hủy + báo hoàn
+  assert.equal((await api('POST', `/bookings/${b.id}/cancel`, { token: tok.staff, body: {} })).status, 200);
+  assert.equal(notesOf(custId, 'booking.cancelled').filter((n) => n.entity_id === b.id).length, 1);
+  const refund = notesOf(custId, 'payment.refund').find((n) => n.entity_id === b.id);
+  assert.ok(refund && refund.body.includes(`${b.deposit}`.replace(/\B(?=(\d{3})+(?!\d))/g, '.')));
+  // khách tự hủy thì không có thông báo "bị hủy" cho chính mình, nhưng vẫn có thông báo hoàn cọc
+  const b2 = await mk();
+  await api('POST', `/bookings/${b2.id}/pay-deposit`, { token: tok.customer, body: {} });
+  await api('POST', `/bookings/${b2.id}/cancel`, { token: tok.customer, body: {} });
+  assert.equal(notesOf(custId, 'booking.cancelled').filter((n) => n.entity_id === b2.id).length, 0);
+  assert.equal(notesOf(custId, 'payment.refund').filter((n) => n.entity_id === b2.id).length, 1);
+  // đơn vãng lai (không có tài khoản) không gây lỗi
+  const walk = await api('POST', '/bookings', { token: tok.staff, body: { room_id: room.id, start_at: inMinutes(60 * 310), end_at: inMinutes(60 * 311), guests: 2, guest_name: 'Khách lạ' } });
+  assert.equal(walk.status, 201);
+  assert.equal((await api('POST', `/bookings/${walk.body.booking.id}/pay-deposit`, { token: tok.staff, body: { method: 'cash' } })).status, 200);
+});
+
+test('thông báo: đơn hết giữ chỗ/no-show và nhắc lịch (một lần, đúng cửa sổ 60 phút)', async () => {
+  const custId = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.customer.email).id;
+  const rooms = (await api('GET', '/rooms', { token: tok.customer })).body.rooms;
+  const mk = async (code, startMin, pay) => {
+    const b = (await api('POST', '/bookings', {
+      token: tok.customer, body: { room_id: rooms.find((r) => r.code === code).id, start_at: inMinutes(startMin), end_at: inMinutes(startMin + 60), guests: 2 },
+    })).body.booking;
+    if (pay) await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.customer, body: {} });
+    return b;
+  };
+  const soon = await mk('V02', 60 * 400 + 30, true);
+  const later = await mk('V01', 60 * 401 + 90, true);
+  const stale = await mk('M01', 60 * 402, false);
+  const noShow = await mk('M02', 60 * 403, true);
+  // dịch giờ để đơn "soon" nằm trong 60 phút tới, "later" nằm ngoài
+  const shift = (id, startOffsetMin) => db.prepare('UPDATE bookings SET start_at = ?, end_at = ? WHERE id = ?')
+    .run(new Date(Date.now() + startOffsetMin * 60000).toISOString(), new Date(Date.now() + (startOffsetMin + 60) * 60000).toISOString(), id);
+  shift(soon.id, 30);
+  shift(later.id, 90);
+  assert.equal(sendReminders(db), 1);
+  assert.equal(sendReminders(db), 0); // chạy lại không nhân đôi
+  assert.equal(notesOf(custId, 'booking.reminder').filter((n) => n.entity_id === soon.id).length, 1);
+  assert.equal(notesOf(custId, 'booking.reminder').filter((n) => n.entity_id === later.id).length, 0);
+  // quá hạn giữ chỗ và no-show
+  db.prepare('UPDATE bookings SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 16 * 60000).toISOString(), stale.id);
+  shift(noShow.id, -31);
+  expireBookings(db);
+  assert.equal(notesOf(custId, 'booking.expire').filter((n) => n.entity_id === stale.id).length, 1);
+  const ns = notesOf(custId, 'booking.no_show').filter((n) => n.entity_id === noShow.id);
+  assert.equal(ns.length, 1);
+  assert.match(ns[0].body, /không được hoàn/);
+  expireBookings(db);
+  assert.equal(notesOf(custId, 'booking.no_show').filter((n) => n.entity_id === noShow.id).length, 1);
+});
+
+test('API thông báo: chỉ thấy và đánh dấu đọc thông báo của chính mình', async () => {
+  const custId = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.customer.email).id;
+  const staffId = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.staff.email).id;
+  notify(db, staffId, { type: 'test', title: 'Của nhân viên', body: 'x', dedupe: 'staff-only-1' });
+  assert.equal((await api('GET', '/notifications')).status, 401);
+  const mine = (await api('GET', '/notifications?limit=100', { token: tok.customer })).body;
+  assert.ok(mine.notifications.length > 0 && mine.notifications.every((n) => n.type !== 'test'));
+  assert.equal(mine.unread, mine.notifications.filter((n) => !n.read_at).length);
+  assert.equal((await api('GET', '/notifications/unread-count', { token: tok.customer })).body.unread, mine.unread);
+  // không đánh dấu hộ người khác (IDOR): id của nhân viên gửi từ phiên khách không có tác dụng
+  const staffNote = db.prepare('SELECT id FROM notifications WHERE user_id = ?').get(staffId);
+  const idor = await api('POST', '/notifications/read', { token: tok.customer, body: { ids: [staffNote.id] } });
+  assert.equal(idor.body.updated, 0);
+  assert.equal(db.prepare('SELECT read_at FROM notifications WHERE id = ?').get(staffNote.id).read_at, null);
+  // đánh dấu một cái, rồi tất cả
+  const one = mine.notifications.find((n) => !n.read_at);
+  const r1 = await api('POST', '/notifications/read', { token: tok.customer, body: { ids: [one.id] } });
+  assert.equal(r1.body.updated, 1);
+  assert.equal(r1.body.unread, mine.unread - 1);
+  assert.equal((await api('POST', '/notifications/read', { token: tok.customer, body: { ids: [one.id] } })).body.updated, 0); // đã đọc rồi
+  const all = await api('POST', '/notifications/read', { token: tok.customer, body: { all: true } });
+  assert.equal(all.body.unread, 0);
+  assert.equal(notesOf(custId).filter((n) => !n.read_at).length, 0);
+  assert.equal(db.prepare('SELECT read_at FROM notifications WHERE id = ?').get(staffNote.id).read_at, null); // của người khác vẫn chưa đọc
+  // dữ liệu sai
+  assert.equal((await api('POST', '/notifications/read', { token: tok.customer, body: { ids: ['abc'] } })).status, 400);
+  assert.equal((await api('POST', '/notifications/read', { token: tok.customer, body: {} })).status, 400);
+  assert.equal((await api('GET', '/notifications?limit=0', { token: tok.customer })).status, 400);
 });

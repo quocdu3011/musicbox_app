@@ -5,7 +5,7 @@ import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { seed } from './seed.js';
 import { config } from './auth.js';
-import { expireBookings } from './services.js';
+import { expireBookings, sendReminders } from './services.js';
 
 const db = openDb();
 if (process.env.NODE_ENV !== 'production') seed(db);
@@ -21,8 +21,9 @@ if (config.jwtSecret === 'dev-only-secret-change-me') {
 const sweep = () => {
   try {
     expireBookings(db);
+    sendReminders(db);
   } catch (e) {
-    console.error('expireBookings', e);
+    console.error('sweep', e);
   }
 };
 sweep();
