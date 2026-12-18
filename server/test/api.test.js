@@ -1,5 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { seed, DEMO } from '../src/seed.js';
@@ -292,4 +293,21 @@ test('giới hạn theo IP: quá nhiều lần sai thì bị 429 và không khó
   // đăng ký dò email cũng bị chặn khi IP đã vượt ngưỡng
   assert.equal((await api('POST', '/auth/register', { body: { full_name: 'A B', email: victim, password: 'Matkhau123' } })).status, 429);
   db.prepare('DELETE FROM login_ip_attempts').run();
+});
+
+test('production thiếu JWT_SECRET thì server không khởi động', () => {
+  const r = spawnSync(process.execPath, ['src/index.js'], {
+    env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: '', DB_FILE: ':memory:' },
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /JWT_SECRET/);
+});
+
+test('có header an toàn cơ bản và không bật CORS mặc định', async () => {
+  const res = await fetch(base + '/auth/me');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('access-control-allow-origin'), null);
 });

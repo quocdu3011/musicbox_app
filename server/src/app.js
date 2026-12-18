@@ -17,7 +17,14 @@ export function createApp(db) {
   app.disable('x-powered-by');
   // Chỉ tin X-Forwarded-For khi có cấu hình, nếu không client giả được req.ip để né giới hạn.
   if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
-  app.use(cors());
+  // App React Native không cần CORS; chỉ bật cho các origin khai báo rõ (vd. bản web nội bộ).
+  const origins = (process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
+  if (origins.length) app.use(cors({ origin: origins }));
+  app.use((req, res, next) => {
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (req.path.startsWith('/auth')) res.set('Cache-Control', 'no-store');
+    next();
+  });
   app.use(express.json({ limit: '100kb' }));
 
   const auth = authenticate(db);
