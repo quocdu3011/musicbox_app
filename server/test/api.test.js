@@ -5,6 +5,7 @@ import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { seed, DEMO } from '../src/seed.js';
 import { computeAmount } from '../src/pricing.js';
+import { sha256 } from '../src/auth.js';
 
 let server, base, db;
 const tok = {};
@@ -331,4 +332,83 @@ test('refresh token xoay vòng: dùng lại token cũ thì 401 và thu hồi m�
   // token đầu tiên đã xoay, dùng lại bị từ chối và kéo theo mọi token còn lại của user
   assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: l.refresh_token } })).status, 401);
   assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: r2.body.refresh_token } })).status, 401);
+});
+
+test('hoàn tiền thủ công: hủy sát giờ (mất cọc) thì quản lý hoàn được đúng một lần', async () => {
+  const room = (await api('GET', '/rooms', { token: tok.customer })).body.rooms.find((r) => r.code === 'M03');
+  const b = (await api('POST', '/bookings', {
+    token: tok.customer,
+    body: { room_id: room.id, start_at: inMinutes(45), end_at: inMinutes(105), guests: 2 },
+  })).body.booking;
+  await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
+  assert.equal((await api('POST', `/bookings/${b.id}/cancel`, { token: tok.customer, body: {} })).body.refunded, 0);
+  const dep = db.prepare("SELECT id, amount FROM payments WHERE booking_id = ? AND kind = 'deposit'").get(b.id);
+  assert.equal((await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { reason: 'Ngoại lệ' } })).status, 201);
+  const total = db.prepare("SELECT SUM(amount) AS s FROM payments WHERE booking_id = ? AND kind = 'refund'").get(b.id).s;
+  assert.equal(total, dep.amount);
+  assert.equal((await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { reason: 'Lần hai' } })).status, 409);
+  // không hoàn một khoản hoàn tiền
+  const rf = db.prepare("SELECT id FROM payments WHERE booking_id = ? AND kind = 'refund'").get(b.id);
+  assert.equal((await api('POST', `/payments/${rf.id}/refund`, { token: tok.manager, body: { reason: 'Hoàn khoản hoàn' } })).status, 409);
+});
+
+test('giới hạn IP: hết cửa sổ thì được thử lại, và IP bị chặn thì đúng mật khẩu cũng bị từ chối', async () => {
+  db.prepare('DELETE FROM login_ip_attempts').run();
+  await api('POST', '/auth/login', { body: { email: 'ghost@musicbox.test', password: 'x' } }); // để biết server thấy IP nào
+  const ip = db.prepare('SELECT ip FROM login_ip_attempts').get().ip;
+  db.prepare('UPDATE login_ip_attempts SET fails = 20, window_start = ? WHERE ip = ?').run(new Date().toISOString(), ip);
+  assert.equal((await api('POST', '/auth/login', { body: DEMO.manager })).status, 429);
+  db.prepare('UPDATE login_ip_attempts SET window_start = ? WHERE ip = ?').run(new Date(Date.now() - 16 * 60000).toISOString(), ip);
+  assert.equal((await api('POST', '/auth/login', { body: DEMO.manager })).status, 200);
+  // lần thất bại đầu tiên sau khi hết cửa sổ mở cửa sổ mới, đếm lại từ 1
+  await api('POST', '/auth/login', { body: { email: 'ghost@musicbox.test', password: 'x' } });
+  assert.equal(db.prepare('SELECT fails FROM login_ip_attempts WHERE ip = ?').get(ip).fails, 1);
+  db.prepare('DELETE FROM login_ip_attempts').run();
+});
+
+test('refresh token: hết hạn thì 401, đổi mật khẩu thu hồi mọi token, logout rồi dùng lại thì thu hồi cả phiên khác', async () => {
+  const reg = await api('POST', '/auth/register', { body: { full_name: 'Người Thử', email: 'rot@musicbox.test', password: 'Matkhau123' } });
+  assert.equal(reg.status, 201);
+  const sessionA = reg.body;
+  const sessionB = (await api('POST', '/auth/login', { body: { email: 'rot@musicbox.test', password: 'Matkhau123' } })).body;
+
+  // hết hạn
+  db.prepare('UPDATE refresh_tokens SET expires_at = ? WHERE token_hash = ?').run(
+    new Date(Date.now() - 1000).toISOString(),
+    sha256(sessionA.refresh_token),
+  );
+  assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: sessionA.refresh_token } })).status, 401);
+  assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: 'khong-ton-tai-0123456789' } })).status, 401);
+
+  // logout rồi dùng lại token đã logout: coi như bị đánh cắp, phiên B cũng bị thu hồi
+  const sessionC = (await api('POST', '/auth/login', { body: { email: 'rot@musicbox.test', password: 'Matkhau123' } })).body;
+  await api('POST', '/auth/logout', { body: { refresh_token: sessionC.refresh_token } });
+  assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: sessionC.refresh_token } })).status, 401);
+  assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: sessionB.refresh_token } })).status, 401);
+
+  // đổi mật khẩu thu hồi mọi refresh token
+  const fresh = (await api('POST', '/auth/login', { body: { email: 'rot@musicbox.test', password: 'Matkhau123' } })).body;
+  const cp = await api('POST', '/auth/change-password', {
+    token: fresh.access_token,
+    body: { old_password: 'Matkhau123', new_password: 'Matkhau456' },
+  });
+  assert.equal(cp.status, 200);
+  assert.equal((await api('POST', '/auth/refresh', { body: { refresh_token: fresh.refresh_token } })).status, 401);
+  assert.ok(db.prepare("SELECT 1 FROM audit_logs WHERE action = 'auth.refresh_reuse'").get());
+});
+
+test('bảng refresh_tokens: mỗi lần xoay vòng chỉ để lại đúng một token còn hiệu lực', async () => {
+  const l = (await api('POST', '/auth/login', { body: DEMO.manager })).body;
+  const userId = l.user.id;
+  const active = () => db.prepare('SELECT COUNT(*) AS n FROM refresh_tokens WHERE user_id = ? AND revoked = 0 AND expires_at > ?').get(userId, new Date().toISOString()).n;
+  db.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?').run(userId);
+  const l2 = (await api('POST', '/auth/login', { body: DEMO.manager })).body;
+  assert.equal(active(), 1);
+  let token = l2.refresh_token;
+  for (let i = 0; i < 3; i++) {
+    const r = await api('POST', '/auth/refresh', { body: { refresh_token: token } });
+    assert.equal(r.status, 200);
+    token = r.body.refresh_token;
+    assert.equal(active(), 1);
+  }
 });
