@@ -44,6 +44,9 @@ export default function bookingRoutes(db) {
     let guestPhone = null;
     if (isStaff(req.user)) {
       ownerId = b.user_id ?? null;
+      if (ownerId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'customer' AND active = 1").get(ownerId)) {
+        throw badRequest('user_id không phải khách hàng hợp lệ');
+      }
       if (!ownerId) {
         if (!b.guest_name) throw badRequest('Cần user_id hoặc guest_name khi đặt hộ khách');
         guestName = b.guest_name;
@@ -140,9 +143,10 @@ export default function bookingRoutes(db) {
     if (!['pending', 'confirmed'].includes(b.status)) throw conflict('Chỉ hủy được đơn đang chờ hoặc đã xác nhận');
     const hoursLeft = (Date.parse(b.start_at) - Date.now()) / 3600000;
     const eligible = hoursLeft >= CANCEL_FREE_HOURS || (req.user.role === 'manager' && body.force_refund);
-    const held = depositHeld(db, b.id);
+    let held = 0;
     let refunded = 0;
     tx(db, () => {
+      held = depositHeld(db, b.id);
       db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?").run(b.id);
       if (held > 0 && eligible) {
         recordPayment(db, { booking_id: b.id, user_id: b.user_id, kind: 'refund', amount: held, method: 'sandbox', created_by: req.user.id });

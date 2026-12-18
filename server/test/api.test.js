@@ -311,3 +311,12 @@ test('có header an toàn cơ bản và không bật CORS mặc định', async 
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.equal(res.headers.get('access-control-allow-origin'), null);
 });
+
+test('nhân viên đặt hộ với user_id không tồn tại hoặc không phải khách thì 400', async () => {
+  const room = (await api('GET', '/rooms', { token: tok.staff })).body.rooms.find((r) => r.code === 'M02');
+  const base_ = { room_id: room.id, start_at: inMinutes(60 * 60), end_at: inMinutes(60 * 61), guests: 2 };
+  const ghost = await api('POST', '/bookings', { token: tok.staff, body: { ...base_, user_id: crypto.randomUUID() } });
+  assert.equal(ghost.status, 400);
+  const staffId = db.prepare('SELECT id FROM users WHERE email = ?').get(DEMO.staff.email).id;
+  assert.equal((await api('POST', '/bookings', { token: tok.staff, body: { ...base_, user_id: staffId } })).status, 400);
+});
