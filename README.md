@@ -56,5 +56,11 @@ Tài khoản demo (chỉ dùng khi phát triển):
 Đã có ngay từ đầu: băm mật khẩu scrypt, truy vấn tham số hóa, validate đầu vào bằng zod, UUID cho khóa chính,
 RBAC ở server, kiểm tra sở hữu đơn đặt phòng, giá tính ở server, audit log, refresh token lưu dạng băm.
 
-Chưa có (làm ở Giai đoạn 6): rate limiting/khóa tài khoản, xoay vòng refresh token, JWT ES256, nonce/timestamp chống replay,
+Đã bổ sung sau baseline: khóa tài khoản 15 phút sau 5 lần sai, giới hạn 20 lần thất bại/15 phút theo IP (đăng nhập sai và dò email khi đăng ký),
+xoay vòng refresh token (dùng lại token cũ sẽ thu hồi mọi phiên), chặn hoàn tiền hai lần, CORS tắt mặc định.
+
+Biến môi trường: `JWT_SECRET` (bắt buộc khi `NODE_ENV=production`), `CORS_ORIGINS` (danh sách origin, phân tách bằng dấu phẩy),
+`TRUST_PROXY` (chỉ đặt khi chạy sau reverse proxy, để `req.ip` đúng), `DB_FILE`, `PORT`.
+
+Chưa có (làm ở Giai đoạn 6): JWT ES256, nonce/timestamp chống replay,
 ký ECDSA hóa đơn, mã hóa cột nhạy cảm, helmet/CORS chặt, SSL pinning và các biện pháp phía thiết bị.
