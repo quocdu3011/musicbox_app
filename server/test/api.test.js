@@ -207,6 +207,21 @@ test('hủy đơn: hủy sớm được hoàn cọc, hủy sát giờ mất cọ
   assert.equal((await api('POST', `/bookings/${early.id}/cancel`, { token: tok.customer, body: {} })).status, 409);
 });
 
+test('hoàn tiền thủ công không hoàn lại khoản cọc đã hoàn khi hủy đơn', async () => {
+  const room = (await api('GET', '/rooms', { token: tok.customer })).body.rooms.find((r) => r.code === 'M01');
+  const b = (await api('POST', '/bookings', {
+    token: tok.customer,
+    body: { room_id: room.id, start_at: inMinutes(60 * 40), end_at: inMinutes(60 * 41), guests: 2 },
+  })).body.booking;
+  await api('POST', `/bookings/${b.id}/pay-deposit`, { token: tok.customer, body: { method: 'sandbox' } });
+  assert.equal((await api('POST', `/bookings/${b.id}/cancel`, { token: tok.customer, body: {} })).body.refunded, b.deposit);
+  const dep = db.prepare("SELECT id FROM payments WHERE booking_id = ? AND kind = 'deposit'").get(b.id);
+  const r = await api('POST', `/payments/${dep.id}/refund`, { token: tok.manager, body: { reason: 'Hoàn lần hai' } });
+  assert.equal(r.status, 409);
+  const refunds = db.prepare("SELECT COUNT(*) AS n FROM payments WHERE booking_id = ? AND kind = 'refund'").get(b.id).n;
+  assert.equal(refunds, 1);
+});
+
 test('khách vãng lai: mở phòng ngay, đổi phòng, check-out', async () => {
   const rooms = (await api('GET', '/rooms', { token: tok.staff })).body.rooms;
   const a = rooms.find((r) => r.code === 'V01');
@@ -245,7 +260,9 @@ test('quản lý: tạo nhân viên, khóa tài khoản thì không đăng nhậ
   assert.equal((await api('POST', '/auth/login', { body: { email: 'nv2@musicbox.test', password: 'Nhanvien123' } })).status, 401);
 
   const payments = (await api('GET', '/payments', { token: tok.manager })).body.payments;
-  const deposit = payments.find((p) => p.kind === 'deposit');
+  const deposit = payments.find(
+    (p) => p.kind === 'deposit' && !payments.some((q) => q.kind === 'refund' && q.booking_id === p.booking_id),
+  );
   assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.staff, body: { reason: 'thử' } })).status, 403);
   assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.manager, body: { reason: 'Khách khiếu nại' } })).status, 201);
   assert.equal((await api('POST', `/payments/${deposit.id}/refund`, { token: tok.manager, body: { reason: 'Khách khiếu nại' } })).status, 409);
