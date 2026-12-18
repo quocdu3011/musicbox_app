@@ -15,6 +15,8 @@ import auditRoutes from './routes/audit.js';
 export function createApp(db) {
   const app = express();
   app.disable('x-powered-by');
+  // Chỉ tin X-Forwarded-For khi có cấu hình, nếu không client giả được req.ip để né giới hạn.
+  if (process.env.TRUST_PROXY) app.set('trust proxy', process.env.TRUST_PROXY);
   app.use(cors());
   app.use(express.json({ limit: '100kb' }));
 

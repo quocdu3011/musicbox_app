@@ -275,3 +275,21 @@ test('dữ liệu sai: id không phải uuid, JSON hỏng, thời gian quá kh�
   const res = await fetch(base + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{hỏng' });
   assert.equal(res.status, 400);
 });
+
+test('giới hạn theo IP: quá nhiều lần sai thì bị 429 và không khóa hộ email nạn nhân', async () => {
+  db.prepare('DELETE FROM login_ip_attempts').run();
+  const victim = DEMO.staff.email;
+  const failsOf = () => db.prepare('SELECT fails FROM login_attempts WHERE email = ?').get(victim)?.fails;
+  const before = failsOf();
+  let last;
+  for (let i = 0; i < 20; i++) {
+    last = await api('POST', '/auth/login', { body: { email: `ghost${i}@musicbox.test`, password: 'sai-mat-khau' } });
+    assert.equal(last.status, 401);
+  }
+  last = await api('POST', '/auth/login', { body: { email: victim, password: 'sai-mat-khau' } });
+  assert.equal(last.status, 429);
+  assert.equal(failsOf(), before);
+  // đăng ký dò email cũng bị chặn khi IP đã vượt ngưỡng
+  assert.equal((await api('POST', '/auth/register', { body: { full_name: 'A B', email: victim, password: 'Matkhau123' } })).status, 429);
+  db.prepare('DELETE FROM login_ip_attempts').run();
+});

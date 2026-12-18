@@ -5,6 +5,7 @@ import {
 } from '../auth.js';
 import { badRequest, conflict, unauthorized, tooMany, uuid, nowIso, parse } from '../errors.js';
 import { audit } from '../audit.js';
+import { ipGuard, ipFail } from '../ratelimit.js';
 
 const MAX_LOGIN_FAILS = 5;
 const LOCK_MINUTES = 15;
@@ -16,6 +17,7 @@ export default function authRoutes(db) {
   const r = Router();
 
   r.post('/register', (req, res) => {
+    ipGuard(db, req.ip);
     const b = parse(
       z.object({
         full_name: z.string().min(2).max(100),
@@ -26,7 +28,10 @@ export default function authRoutes(db) {
       req.body,
     );
     const email = b.email.toLowerCase();
-    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw conflict('Email đã được sử dụng');
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) {
+      ipFail(db, req.ip); // cản dò email hàng loạt
+      throw conflict('Email đã được sử dụng');
+    }
     const id = uuid();
     db.prepare(
       `INSERT INTO users (id, full_name, email, phone, password_hash, role, active, created_at)
@@ -42,6 +47,7 @@ export default function authRoutes(db) {
   });
 
   r.post('/login', (req, res) => {
+    ipGuard(db, req.ip); // IP bị chặn thì không đụng tới bộ đếm theo email, nên không khóa hộ được nạn nhân
     const b = parse(z.object({ email: z.string().email(), password: z.string().min(1) }), req.body);
     const email = b.email.toLowerCase();
     const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
@@ -60,6 +66,7 @@ export default function authRoutes(db) {
 
     const ok = user && user.active && verifyPassword(b.password, user.password_hash);
     if (!ok) {
+      ipFail(db, req.ip);
       audit(db, { user: user ? { id: user.id } : null, ip: req.ip }, 'auth.login_failed', 'user', user?.id ?? null, {
         email: b.email,
       });
