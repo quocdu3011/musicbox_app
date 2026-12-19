@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
-import { View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { BackHandler, View } from 'react-native';
 import type { AuditLog, MenuItem, Promo, RoomType, Shift, User } from '../types';
 import { del, patch, post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, LoadMore, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
+import { Badge, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, Row, Screen, Stepper, T, ListRow, LoadMore, ProgressBar, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
 import { EXPENSE_LABEL, ROLE_LABEL, ROOM_STATUS, dowLabel, fmtDateTime, fmtTime, isValidDate, isValidHolidayDate, isoDateVn, money, vnToIso } from '../format';
-import { colors } from '../theme';
+import type { IconName } from '../icons';
+import { space, useTheme } from '../theme';
 
 interface Summary {
   date: string;
@@ -20,16 +21,13 @@ interface ProfitReport { totals: { revenue: number; expenses: number; cogs: numb
 interface StaffRow { user_id: string; full_name: string; transactions: number; net: number }
 interface Occupancy { used_hours: number; capacity_hours: number; occupancy_rate: number; days: number }
 
-function Bar({ value, max, color = colors.primary }: { value: number; max: number; color?: string }) {
-  const pct = max > 0 ? Math.max(2, Math.round((Math.max(value, 0) / max) * 100)) : 0;
-  return (
-    <View style={{ height: 8, backgroundColor: '#EDE9FE', borderRadius: 4, marginTop: 4 }}>
-      <View style={{ width: `${pct}%`, height: 8, backgroundColor: color, borderRadius: 4 }} />
-    </View>
-  );
+function Bar({ value, max, color }: { value: number; max: number; color?: string }) {
+  const ratio = max > 0 && value > 0 ? Math.max(0.02, value / max) : 0;
+  return <View style={{ marginTop: 4 }}><ProgressBar value={ratio} color={color} /></View>;
 }
 
 export function DashboardScreen() {
+  const { c } = useTheme();
   const from = isoDateVn(-6);
   const to = isoDateVn(0);
   const sum = useGet<Summary>('/reports/summary');
@@ -50,7 +48,7 @@ export function DashboardScreen() {
         <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
           <Card style={{ width: '48.5%' }}>
             <T muted>Doanh thu hôm nay</T>
-            <T bold size={20} color={colors.primary}>{money(sum.data.revenue_today)}</T>
+            <T bold size={20} color={c.primaryText}>{money(sum.data.revenue_today)}</T>
           </Card>
           <Card style={{ width: '48.5%' }}>
             <T muted>Đang hát</T>
@@ -105,7 +103,7 @@ export function DashboardScreen() {
               <T bold>{money(r.billed)}</T>
             </Row>
             <T muted size={12}>Giờ hát {money(r.room_total)} · Đồ ăn/uống {money(r.items_total)}</T>
-            <Bar value={r.billed} max={maxRoom} color={colors.accent} />
+            <Bar value={r.billed} max={maxRoom} color={c.accent} />
           </View>
         ))}
       </Card>
@@ -120,20 +118,66 @@ export function DashboardScreen() {
 
 type Tab = 'users' | 'rooms' | 'menu' | 'expenses' | 'promos' | 'shifts' | 'prices' | 'audit';
 
+const SECTIONS: { title: string; items: { tab: Tab; icon: IconName; title: string; subtitle: string }[] }[] = [
+  {
+    title: 'Vận hành',
+    items: [
+      { tab: 'rooms', icon: 'door-open', title: 'Phòng', subtitle: 'Thêm phòng, loại phòng' },
+      { tab: 'prices', icon: 'tag', title: 'Giá phòng', subtitle: 'Đơn giá, giờ cao điểm, ngày lễ' },
+      { tab: 'shifts', icon: 'clock', title: 'Xếp ca', subtitle: 'Lịch làm việc của nhân viên' },
+      { tab: 'menu', icon: 'utensils', title: 'Thực đơn', subtitle: 'Món, giá bán, giá vốn, tồn kho' },
+    ],
+  },
+  {
+    title: 'Kinh doanh',
+    items: [
+      { tab: 'promos', icon: 'badge-percent', title: 'Khuyến mãi', subtitle: 'Mã giảm giá' },
+      { tab: 'expenses', icon: 'wallet', title: 'Chi phí', subtitle: 'Thuê mặt bằng, lương, điện nước...' },
+    ],
+  },
+  {
+    title: 'Hệ thống',
+    items: [
+      { tab: 'users', icon: 'users', title: 'Nhân sự', subtitle: 'Tài khoản và vai trò' },
+      { tab: 'audit', icon: 'scroll-text', title: 'Nhật ký', subtitle: 'Mọi thao tác quan trọng' },
+    ],
+  },
+];
+const TAB_TITLE: Record<Tab, string> = Object.fromEntries(SECTIONS.flatMap(g => g.items.map(i => [i.tab, i.title]))) as Record<Tab, string>;
+
+/** Danh sách nhóm chức năng; chọn một mục thì vào mục đó, Back (phần cứng hoặc nút) quay lại danh sách. */
 export function AdminScreen() {
-  const [tab, setTab] = useState<Tab>('users');
+  const [tab, setTab] = useState<Tab | null>(null);
+  useEffect(() => {
+    if (!tab) {
+      return undefined;
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setTab(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [tab]);
+
+  if (!tab) {
+    return (
+      <Screen>
+        {SECTIONS.map(g => (
+          <View key={g.title}>
+            <H>{g.title}</H>
+            <Card style={{ paddingVertical: space.xs }}>
+              {g.items.map(i => (
+                <ListRow key={i.tab} icon={i.icon} title={i.title} subtitle={i.subtitle} onPress={() => setTab(i.tab)} />
+              ))}
+            </Card>
+          </View>
+        ))}
+      </Screen>
+    );
+  }
   return (
-    <Screen pad>
-      <Row style={{ flexWrap: 'wrap' }}>
-        <Chip label="Nhân sự" active={tab === 'users'} onPress={() => setTab('users')} />
-        <Chip label="Phòng" active={tab === 'rooms'} onPress={() => setTab('rooms')} />
-        <Chip label="Thực đơn" active={tab === 'menu'} onPress={() => setTab('menu')} />
-        <Chip label="Chi phí" active={tab === 'expenses'} onPress={() => setTab('expenses')} />
-        <Chip label="Khuyến mãi" active={tab === 'promos'} onPress={() => setTab('promos')} />
-        <Chip label="Xếp ca" active={tab === 'shifts'} onPress={() => setTab('shifts')} />
-        <Chip label="Giá phòng" active={tab === 'prices'} onPress={() => setTab('prices')} />
-        <Chip label="Nhật ký" active={tab === 'audit'} onPress={() => setTab('audit')} />
-      </Row>
+    <Screen>
+      <Button title={`Quản trị · ${TAB_TITLE[tab]}`} icon="chevron-left" variant="ghost" onPress={() => setTab(null)} accessibilityHint="Quay lại danh sách chức năng" style={{ alignSelf: 'flex-start' }} />
       {tab === 'users' ? <UsersTab /> : null}
       {tab === 'rooms' ? <RoomsTab /> : null}
       {tab === 'menu' ? <MenuTab /> : null}
@@ -147,6 +191,7 @@ export function AdminScreen() {
 }
 
 function UsersTab() {
+  const { c } = useTheme();
   const { user: me } = useAuth();
   const { busy, run } = useAction();
   const { ask, node } = usePasswordPrompt();
@@ -205,7 +250,7 @@ function UsersTab() {
               <T bold>{u.full_name}</T>
               <T muted size={12}>{u.email}</T>
             </View>
-            <Badge text={ROLE_LABEL[u.role]} color={u.role === 'manager' ? colors.accent : u.role === 'staff' ? colors.info : colors.muted} />
+            <Badge text={ROLE_LABEL[u.role]} color={u.role === 'manager' ? c.accent : u.role === 'staff' ? c.info : c.muted} />
           </Row>
           {u.id !== me?.id ? (
             <Row style={{ marginTop: 6 }}>
@@ -227,7 +272,7 @@ function UsersTab() {
           ) : (
             <T muted size={12}>(Tài khoản của bạn)</T>
           )}
-          {!u.active ? <T color={colors.danger} size={12}>Đã khóa</T> : null}
+          {!u.active ? <T color={c.danger} variant="caption">Đã khóa</T> : null}
         </Card>
       ))}
     </>
@@ -235,6 +280,7 @@ function UsersTab() {
 }
 
 function ShiftsTab() {
+  const { c } = useTheme();
   const { busy, run } = useAction();
   const users = useGet<{ users: (User & { active: boolean })[] }>('/users?role=staff');
   const shifts = useGet<{ shifts: Shift[] }>('/shifts');
@@ -279,7 +325,7 @@ function ShiftsTab() {
         <Card key={s.id}>
           <Row style={{ justifyContent: 'space-between' }}>
             <T bold>{s.full_name}</T>
-            <Badge text={s.status === 'open' ? 'Đang mở' : s.status === 'closed' ? 'Đã đóng' : 'Đã xếp'} color={s.status === 'open' ? colors.success : s.status === 'closed' ? colors.muted : colors.info} />
+            <Badge text={s.status === 'open' ? 'Đang mở' : s.status === 'closed' ? 'Đã đóng' : 'Đã xếp'} color={s.status === 'open' ? c.success : s.status === 'closed' ? c.muted : c.info} />
           </Row>
           <T muted>{fmtDateTime(s.start_at)} → {fmtTime(s.end_at)}</T>
           {s.status === 'scheduled' ? (
@@ -506,6 +552,7 @@ function RoomsTab() {
 }
 
 function PricesTab() {
+  const { c } = useTheme();
   const { busy, run } = useAction();
   const types = useGet<{ room_types: RoomType[] }>('/rooms/types');
   const rules = useGet<{ price_rules: { id: string; name: string; start_hour: number; end_hour: number; multiplier: number; weekend_only: number }[] }>('/rooms/price-rules');
@@ -543,7 +590,7 @@ function PricesTab() {
               <T bold>{r.name}</T>
               <T muted>{r.start_hour}h – {r.end_hour}h{r.weekend_only ? ' · chỉ T7, CN' : ''}</T>
             </View>
-            <T bold color={colors.primary}>×{r.multiplier}</T>
+            <T bold color={c.primaryText}>×{r.multiplier}</T>
           </Row>
           <Button title="Xóa" variant="ghost" onPress={() => confirm('Xóa quy tắc giá?', r.name, () => run(async () => { await del(`/rooms/price-rules/${r.id}`); await rules.reload(); }), true)} />
         </Card>
@@ -574,7 +621,7 @@ function PricesTab() {
               <T bold>{h.name}</T>
               <T muted>{h.date.length === 5 ? `${h.date} (hằng năm)` : h.date}</T>
             </View>
-            <T bold color={colors.primary}>×{h.multiplier}</T>
+            <T bold color={c.primaryText}>×{h.multiplier}</T>
           </Row>
           <Button title="Xóa" variant="ghost" onPress={() => confirm('Xóa ngày lễ?', h.name, () => run(async () => { await del(`/rooms/holidays/${h.id}`); await holidays.reload(); }), true)} />
         </Card>

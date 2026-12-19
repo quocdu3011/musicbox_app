@@ -13,7 +13,6 @@ import {
 export { StayDetailScreen } from './StayDetailScreen';
 import { Icon, IconName } from '../icons';
 import { ROOM_STATUS, fmtDateTime, fmtRemaining, fmtTime, money, stayProgress } from '../format';
-import { colors } from '../theme';
 import { space, statusColorOf, useTheme } from '../theme';
 
 const STATUS_ICON: Record<string, IconName> = { available: 'door-open', occupied: 'mic', cleaning: 'spray-can', maintenance: 'wrench' };
@@ -130,6 +129,7 @@ export function RoomBoardScreen() {
 export function WalkInScreen({ route, navigation }: NativeStackScreenProps<RootStackParamList, 'WalkIn'>) {
   const { room } = route.params;
   const { busy, run } = useAction();
+  const { c } = useTheme();
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [guests, setGuests] = useState(2);
@@ -142,7 +142,7 @@ export function WalkInScreen({ route, navigation }: NativeStackScreenProps<RootS
             <T variant="title">Phòng {room.code}</T>
             <T muted>Tối đa {room.capacity} người</T>
           </View>
-          <Icon name="door-open" size={28} color={colors.primaryDark} />
+          <Icon name="door-open" size={28} color={c.primaryText} />
         </Row>
       </Card>
       <Field label="Tên khách" value={name} onChangeText={setName} autoCapitalize="words" helper="Bắt buộc để bắt đầu tính giờ" />

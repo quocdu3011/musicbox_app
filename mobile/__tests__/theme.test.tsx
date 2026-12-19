@@ -1,7 +1,7 @@
 import React from 'react';
 import { Text } from 'react-native';
 import ReactTestRenderer, { act } from 'react-test-renderer';
-import { colors, dark, light, Mode, paletteFor, resolveScheme, statusColor, statusColorOf, ThemeProvider, useTheme } from '../src/theme';
+import { dark, light, Mode, paletteFor, resolveScheme, statusColorOf, ThemeProvider, useTheme } from '../src/theme';
 
 jest.setTimeout(20000);
 
@@ -57,16 +57,22 @@ test('ThemeProvider: chế độ khởi tạo ghi đè hệ thống; setMode đ�
   expect(saved).toEqual(['light', 'system']);
 });
 
-test('tương thích tạm thời: colors/statusColor luôn theo bảng màu đang hoạt động, kể cả khi đổi chế độ', async () => {
-  await mount({ systemScheme: 'dark' });
-  expect(colors.bg).toBe(dark.bg);
-  expect(colors.card).toBe(dark.surface); // tên cũ ánh xạ sang tên mới
-  expect(colors.primaryDark).toBe(dark.primaryText);
-  expect(statusColor.occupied).toBe(dark.accent);
-  expect(statusColor.unknown_status).toBe(dark.muted); // trạng thái lạ rơi về muted, không undefined
+test('đổi chế độ không dựng lại cây (giữ nguyên trạng thái màn hình đang mở)', async () => {
+  let mounts = 0;
+  function Counter() {
+    React.useEffect(() => {
+      mounts += 1;
+    }, []);
+    return null;
+  }
+  let r!: ReactTestRenderer.ReactTestRenderer;
+  await act(async () => {
+    r = ReactTestRenderer.create(<ThemeProvider systemScheme="dark"><Probe /><Counter /></ThemeProvider>);
+  });
   await act(async () => seen.setMode('light'));
-  expect(colors.bg).toBe(light.bg);
-  expect(statusColor.available).toBe(light.success);
+  expect(seen.scheme).toBe('light');
+  expect(mounts).toBe(1);
+  r.unmount();
 });
 
 test('statusColorOf: mỗi trạng thái một vai trò màu, không rõ → muted', () => {

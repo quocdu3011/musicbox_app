@@ -6,6 +6,7 @@ import Bell from 'lucide-react-native/icons/bell';
 import Calendar from 'lucide-react-native/icons/calendar';
 import CalendarDays from 'lucide-react-native/icons/calendar-days';
 import Check from 'lucide-react-native/icons/check';
+import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleAlert from 'lucide-react-native/icons/circle-alert';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
@@ -50,7 +51,7 @@ import { useTheme } from './theme';
 // Bộ icon duy nhất của app (Lucide): nét 2px, đồng nhất, đổi màu theo chủ đề. Thêm icon ở đây, không import rải rác.
 export const ICONS = {
   armchair: Armchair, 'badge-percent': BadgePercent, banknote: Banknote, bell: Bell, calendar: Calendar,
-  'calendar-days': CalendarDays, check: Check, 'chevron-right': ChevronRight, 'circle-alert': CircleAlert,
+  'calendar-days': CalendarDays, check: Check, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'circle-alert': CircleAlert,
   'circle-check': CircleCheck, 'clipboard-list': ClipboardList, clock: Clock, 'credit-card': CreditCard,
   'door-open': DoorOpen, eye: Eye, 'eye-off': EyeOff, gift: Gift, house: House, info: Info, dashboard: LayoutDashboard, 'log-out': LogOut,
   mic: Mic, minus: Minus, moon: Moon, music: Music, percent: Percent, plus: Plus, receipt: Receipt,

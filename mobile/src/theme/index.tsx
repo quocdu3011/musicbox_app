@@ -4,9 +4,6 @@ import { dark, light, Palette, STATUS_ROLE } from './tokens';
 
 export * from './tokens';
 
-// Bảng màu đang hoạt động, ghi bởi ThemeProvider khi render (chỉ phục vụ `colors` tạm thời bên dưới).
-let activePalette: Palette = dark;
-
 export type Mode = 'system' | 'dark' | 'light';
 export type Scheme = 'dark' | 'light';
 
@@ -51,27 +48,10 @@ export function ThemeProvider({
     }),
     [scheme, mode, onModeChange],
   );
-  activePalette = value.c; // cho `colors` tạm thời (xem bên dưới)
-  // key theo scheme: đổi giao diện sáng/tối thì dựng lại cây, để các nơi còn dùng `colors` tĩnh cũng đổi màu theo.
-  return (
-    <Ctx.Provider value={value}>
-      <React.Fragment key={scheme}>{children}</React.Fragment>
-    </Ctx.Provider>
-  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export const useTheme = () => useContext(Ctx);
 
 /** Màu của một trạng thái (phòng/đơn) theo bảng màu hiện tại. */
 export const statusColorOf = (c: Palette, status: string | undefined): string => c[STATUS_ROLE[status ?? ''] ?? 'muted'];
-
-// ---------------------------------------------------------------------------------------------------------------
-// Tương thích tạm thời cho các màn hình chưa chuyển sang useTheme(): `colors.x` và `statusColor[x]` luôn trả màu
-// của bảng màu đang hoạt động. Sẽ xóa ở giai đoạn cuối khi mọi màn hình đã dùng useTheme().
-const LEGACY: Record<string, keyof Palette> = { card: 'surface', primaryDark: 'primaryText' };
-export const colors: Record<string, string> = new Proxy({} as Record<string, string>, {
-  get: (_t, k: string) => activePalette[(LEGACY[k] ?? k) as keyof Palette],
-});
-export const statusColor: Record<string, string> = new Proxy({} as Record<string, string>, {
-  get: (_t, k: string) => statusColorOf(activePalette, k),
-});
