@@ -6,13 +6,21 @@ import { audit } from '../audit.js';
 import { afterCursor, pageOf } from '../cursor.js';
 import { tx } from '../db.js';
 import {
-  computeAmount, depositFor, CANCEL_FREE_HOURS, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES,
+  computeAmount, depositFor, CANCEL_FREE_HOURS, PENDING_HOLD_MINUTES, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES,
 } from '../pricing.js';
 import {
-  BOOKING_SELECT, getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld, canSee, notify, vnd, vnTime,
+  BOOKING_SELECT, getRules, getBookingOr404, getStayOr404, isRoomFree, recordPayment, depositHeld, canSee, notify, vnd, vnTime,
 } from '../services.js';
 
 const iso = z.string().datetime({ offset: true });
+
+/** Phần của phiên hát mà chính khách được xem: hóa đơn và giờ hát, không kèm mã nhân viên hay món đã hủy. */
+const customerStay = (s) => ({
+  id: s.id, status: s.status, checkin_at: s.checkin_at, checkout_at: s.checkout_at, end_at: s.end_at, paid: s.paid,
+  total_amount: s.total_amount, discount: s.discount, promo_code: s.promo_code, points_used: s.points_used,
+  deposit_paid: s.deposit_paid, amount_due: s.amount_due, refund_due: s.refund_due, items_total: s.items_total,
+  items: s.items.filter((i) => !i.voided).map(({ id, name, unit_price, qty }) => ({ id, name, unit_price, qty })),
+});
 
 export default function bookingRoutes(db) {
   const r = Router();
@@ -115,7 +123,16 @@ export default function bookingRoutes(db) {
     const b = getBookingOr404(db, req.params.id);
     if (!canSee(req.user, b)) throw notFound('Không tìm thấy đơn đặt phòng'); // không lộ sự tồn tại
     const payments = db.prepare('SELECT id, kind, amount, method, status, ref, created_at FROM payments WHERE booking_id = ? ORDER BY created_at').all(b.id);
-    res.json({ booking: b, payments });
+    const stayId = db.prepare('SELECT id FROM stays WHERE booking_id = ?').get(b.id)?.id;
+    res.json({
+      booking: b,
+      payments,
+      stay: stayId ? customerStay(getStayOr404(db, stayId)) : null,
+      pay_before: b.status === 'pending' ? new Date(Date.parse(b.created_at) + PENDING_HOLD_MINUTES * 60000).toISOString() : null,
+      cancel: ['pending', 'confirmed'].includes(b.status)
+        ? { held: depositHeld(db, b.id), free_until: new Date(Date.parse(b.start_at) - CANCEL_FREE_HOURS * 3600000).toISOString() }
+        : null,
+    });
   });
 
   // Thanh toán tiền cọc. Khách dùng cổng sandbox; nhân viên có thể thu tiền mặt/chuyển khoản.
@@ -160,7 +177,9 @@ export default function bookingRoutes(db) {
       held = depositHeld(db, b.id);
       db.prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?").run(b.id);
       if (held > 0 && eligible) {
-        recordPayment(db, { booking_id: b.id, user_id: b.user_id, kind: 'refund', amount: held, method: 'sandbox', created_by: req.user.id });
+        // Trả lại đúng cách khách đã cọc, nếu không tiền mặt trong ca sẽ lệch khi đối soát
+        const { method } = db.prepare("SELECT method FROM payments WHERE booking_id = ? AND kind = 'deposit' ORDER BY created_at DESC LIMIT 1").get(b.id);
+        recordPayment(db, { booking_id: b.id, user_id: b.user_id, kind: 'refund', amount: held, method, created_by: req.user.id });
         refunded = held;
       }
     });

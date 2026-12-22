@@ -1395,3 +1395,68 @@ test('ảnh món: tải lên, xem công khai, đổi đường dẫn khi thay, c
   assert.equal((await fetch(A.url + after.image)).status, 404);
   assert.equal(addSampleImages(A.db), 1); // chỉ gắn lại cho món đang thiếu ảnh
 });
+
+test('khách hát quá giờ vẫn chiếm phòng: lịch và đặt phòng không coi là trống', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const room = d.prepare("SELECT id FROM rooms WHERE code = 'V01'").get().id;
+  const { stay } = (await call('POST', '/stays/walk-in', { token: A.staff, body: { room_id: room, guest_name: 'A', planned_minutes: 60 } })).body;
+  d.prepare('UPDATE bookings SET start_at = ?, end_at = ? WHERE id = ?').run(inMinutes(-180), inMinutes(-60), stay.booking_id);
+  const book = (from) => call('POST', '/bookings', { token: A.staff, body: { room_id: room, start_at: inMinutes(from), end_at: inMinutes(from + 60), guest_name: 'B' } });
+  assert.equal((await book(5)).status, 409); // khách cũ chưa ra, còn 15 phút dọn
+  const sched = (await call('GET', `/rooms/schedule?start=${encodeURIComponent(inMinutes(-10))}&end=${encodeURIComponent(inMinutes(300))}`, { token: A.staff })).body.rooms.find((x) => x.id === room);
+  assert.equal(sched.busy.length, 1);
+  assert.ok(Math.abs(Date.parse(sched.busy[0].end_at) - Date.now() - 15 * 60000) < 5000);
+  assert.equal((await book(30)).status, 201); // đặt cho lúc sau thì được
+});
+
+test('chi tiết đơn: khách thấy hóa đơn phiên của mình, hạn giữ chỗ, mức hoàn; hủy trả đúng phương thức cọc', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const customer = (await call('POST', '/auth/login', { body: DEMO.customer })).body.access_token;
+  const room = d.prepare("SELECT id FROM rooms WHERE code = 'S01'").get().id;
+  const make = async (from) => (await call('POST', '/bookings', { token: customer, body: { room_id: room, start_at: inMinutes(from), end_at: inMinutes(from + 60), note: 'Trang trí sinh nhật' } })).body.booking;
+  const see = async (id) => (await call('GET', `/bookings/${id}`, { token: customer })).body;
+  const b = await make(20);
+  let v = await see(b.id);
+  assert.equal(v.booking.note, 'Trang trí sinh nhật');
+  assert.equal(Date.parse(v.pay_before) - Date.parse(b.created_at), 15 * 60000);
+  assert.equal(v.cancel.held, 0);
+  assert.equal(v.stay, null);
+  await call('POST', `/bookings/${b.id}/pay-deposit`, { token: A.staff, body: { method: 'cash' } });
+  v = await see(b.id);
+  assert.equal(v.pay_before, null);
+  assert.equal(v.cancel.held, b.deposit);
+  const board = async () => (await call('GET', '/rooms/board', { token: A.staff })).body;
+  assert.equal((await board()).rooms.find((x) => x.code === 'S01').next_booking.id, b.id);
+  assert.equal((await board()).shift_open, false);
+
+  const { stay } = (await call('POST', `/stays/check-in/${b.id}`, { token: A.staff })).body;
+  const menu = (await call('GET', '/menu', { token: A.staff })).body.items;
+  const beer = menu.find((m) => m.name.startsWith('Bia'));
+  const snack = menu.find((m) => m.name === 'Snack');
+  const add = (items) => call('POST', `/stays/${stay.id}/items`, { token: A.staff, body: { items } });
+  // một món không đủ hàng thì cả lượt không ghi và không trừ kho món kia
+  assert.equal((await add([{ menu_item_id: beer.id, qty: 2 }, { menu_item_id: snack.id, qty: 99 }, { menu_item_id: snack.id, qty: 99 }])).status, 409);
+  assert.equal(d.prepare('SELECT stock FROM menu_items WHERE id = ?').get(beer.id).stock, beer.stock);
+  assert.equal((await add([])).status, 400);
+  assert.equal((await add([{ menu_item_id: beer.id, qty: 2 }, { menu_item_id: snack.id }])).status, 201);
+  v = await see(b.id);
+  assert.deepEqual(v.stay.items.map((i) => [i.name, i.qty]), [[beer.name, 2], ['Snack', 1]]);
+  assert.ok(!('staff_id' in v.stay));
+  await call('POST', `/stays/${stay.id}/check-out`, { token: A.staff });
+  assert.deepEqual((await board()).unpaid.map((x) => x.id), [stay.id]);
+  await call('POST', `/stays/${stay.id}/pay`, { token: A.staff });
+  assert.deepEqual((await board()).unpaid, []);
+  assert.equal((await see(b.id)).stay.paid, 1);
+
+  const far = await make(600);
+  await call('POST', `/bookings/${far.id}/pay-deposit`, { token: A.staff, body: { method: 'cash' } });
+  assert.equal((await call('POST', `/bookings/${far.id}/cancel`, { token: A.staff })).body.refunded, far.deposit);
+  assert.equal((await see(far.id)).payments.find((p) => p.kind === 'refund').method, 'cash');
+  // khách khác không xem được
+  const other = (await call('POST', '/auth/register', { body: { full_name: 'Người Khác', email: 'khac@musicbox.test', password: 'Matkhau123' } })).body.access_token;
+  assert.equal((await call('GET', `/bookings/${b.id}`, { token: other })).status, 404);
+});

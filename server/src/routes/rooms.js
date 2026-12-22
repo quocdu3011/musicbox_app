@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { requireRole } from '../auth.js';
-import { badRequest, conflict, notFound, uuid, parse } from '../errors.js';
+import { badRequest, conflict, notFound, nowIso, uuid, parse } from '../errors.js';
 import { audit } from '../audit.js';
-import { computeAmount, PENDING_HOLD_MINUTES } from '../pricing.js';
-import { getRules, isRoomFree, withBuffer } from '../services.js';
+import { computeAmount, depositFor, PENDING_HOLD_MINUTES } from '../pricing.js';
+import { BUSY_UNTIL, getRules, isRoomFree, withBuffer } from '../services.js';
 
 const iso = z.string().datetime({ offset: true });
 
@@ -136,11 +136,10 @@ export default function roomRoutes(db) {
       .all();
     const out = rooms
       .filter((x) => !q.guests || x.capacity >= q.guests)
-      .map((x) => ({
-        ...x,
-        available: isRoomFree(db, x.id, s, e),
-        price_estimate: computeAmount(x.price_per_hour, Date.parse(s), Date.parse(e), rules),
-      }));
+      .map((x) => {
+        const price = computeAmount(x.price_per_hour, Date.parse(s), Date.parse(e), rules);
+        return { ...x, available: isRoomFree(db, x.id, s, e), price_estimate: price, deposit_estimate: depositFor(price) };
+      });
     res.json({ rooms: out });
   });
 
@@ -161,11 +160,11 @@ export default function roomRoutes(db) {
     const [from, to] = withBuffer(s, e);
     const busy = db
       .prepare(
-        `SELECT room_id, start_at, end_at FROM bookings
-         WHERE start_at < ? AND end_at > ?
+        `SELECT room_id, start_at, ${BUSY_UNTIL} AS end_at FROM bookings
+         WHERE start_at < ? AND ${BUSY_UNTIL} > ?
            AND (status IN ('confirmed','checked_in') OR (status = 'pending' AND created_at > ?))`,
       )
-      .all(to, from, holdCutoff)
+      .all(nowIso(), to, nowIso(), from, holdCutoff)
       .map((b) => {
         const [start_at, end_at] = withBuffer(b.start_at, b.end_at);
         return { room_id: b.room_id, start_at, end_at };
@@ -178,8 +177,8 @@ export default function roomRoutes(db) {
     });
   });
 
-  // Sơ đồ phòng cho nhân viên: kèm phiên đang hát
-  r.get('/board', staff, (_req, res) => {
+  // Sơ đồ phòng cho nhân viên: phiên đang hát, đơn kế tiếp trong 12 giờ, phiên đã trả phòng mà chưa thu tiền
+  r.get('/board', staff, (req, res) => {
     const rooms = db
       .prepare(
         `SELECT r.id, r.code, r.status, rt.name AS room_type, rt.capacity,
@@ -192,7 +191,29 @@ export default function roomRoutes(db) {
          ORDER BY r.code`,
       )
       .all();
-    res.json({ rooms });
+    const now = Date.now();
+    const upcoming = db
+      .prepare(
+        `SELECT b.id, b.room_id, b.start_at, COALESCE(u.full_name, b.guest_name) AS customer_name
+         FROM bookings b LEFT JOIN users u ON u.id = b.user_id
+         WHERE b.status = 'confirmed' AND b.end_at > ? AND b.start_at <= ? ORDER BY b.start_at`,
+      )
+      .all(new Date(now).toISOString(), new Date(now + 12 * 3600000).toISOString());
+    const unpaid = db
+      .prepare(
+        `SELECT s.id, r.code AS room_code, s.amount_due, s.refund_due, COALESCE(u.full_name, b.guest_name) AS customer_name
+         FROM stays s JOIN rooms r ON r.id = s.room_id JOIN bookings b ON b.id = s.booking_id LEFT JOIN users u ON u.id = b.user_id
+         WHERE s.status = 'completed' AND s.paid = 0 ORDER BY s.checkout_at`,
+      )
+      .all();
+    res.json({
+      rooms: rooms.map((x) => {
+        const next = upcoming.find((b) => b.room_id === x.id);
+        return { ...x, next_booking: next ? { id: next.id, start_at: next.start_at, customer_name: next.customer_name } : null };
+      }),
+      unpaid,
+      shift_open: !!db.prepare("SELECT 1 FROM shifts WHERE user_id = ? AND status = 'open'").get(req.user.id),
+    });
   });
 
   r.post('/', manager, (req, res) => {

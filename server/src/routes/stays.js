@@ -4,27 +4,14 @@ import { badRequest, conflict, notFound, uuid, nowIso, parse } from '../errors.j
 import { audit } from '../audit.js';
 import { tx } from '../db.js';
 import { computeAmount, MIN_BILL_MINUTES, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES } from '../pricing.js';
-import { getRules, getBookingOr404, isRoomFree, recordPayment, depositHeld, evaluatePromo,
+import { getRules, getBookingOr404, getStayOr404, isRoomFree, recordPayment, depositHeld, evaluatePromo,
   loyaltyBalance, planPoints, pointsEarned, notify } from '../services.js';
 
 // Nghiệp vụ vận hành phòng. Mount kèm requireRole('staff','manager') ở app.js.
 export default function stayRoutes(db) {
   const r = Router();
 
-  const getStay = (id) => {
-    const s = db
-      .prepare(
-        `SELECT s.*, r.code AS room_code, rt.name AS room_type, rt.price_per_hour, b.end_at, b.start_at, b.guests,
-                COALESCE(u.full_name, b.guest_name) AS customer_name
-         FROM stays s JOIN rooms r ON r.id = s.room_id JOIN room_types rt ON rt.id = r.room_type_id
-         JOIN bookings b ON b.id = s.booking_id LEFT JOIN users u ON u.id = b.user_id WHERE s.id = ?`,
-      )
-      .get(id);
-    if (!s) throw notFound('Không tìm thấy phiên hát');
-    s.items = db.prepare('SELECT id, menu_item_id, name, unit_price, qty, voided, created_at FROM stay_items WHERE stay_id = ? ORDER BY created_at').all(s.id);
-    s.items_total = s.items.filter((i) => !i.voided).reduce((sum, i) => sum + i.unit_price * i.qty, 0);
-    return s;
-  };
+  const getStay = (id) => getStayOr404(db, id);
 
   r.get('/', (req, res) => {
     const status = req.query.status === 'completed' ? 'completed' : 'active';
@@ -136,25 +123,28 @@ export default function stayRoutes(db) {
     res.json({ stay: getStay(s.id) });
   });
 
-  // Gọi món cho phiên đang hát. Có theo dõi tồn kho thì trừ kho ngay trong transaction.
+  // Gọi món cho phiên đang hát: một món, hoặc nhiều món một lượt ({ items }). Tất cả cùng thành công hoặc cùng không.
+  // Có theo dõi tồn kho thì trừ kho ngay trong transaction.
+  const line = z.object({ menu_item_id: z.string().uuid(), qty: z.number().int().min(1).max(99).default(1) });
   r.post('/:id/items', (req, res) => {
-    const body = parse(z.object({ menu_item_id: z.string().uuid(), qty: z.number().int().min(1).max(99).default(1) }), req.body);
+    const body = parse(z.union([z.object({ items: z.array(line).min(1).max(50) }), line]), req.body);
+    const lines = 'items' in body ? body.items : [body];
     const s = getStay(req.params.id);
     if (s.status !== 'active') throw conflict('Phiên hát đã kết thúc, không gọi thêm món');
-    const itemId = tx(db, () => {
-      const m = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(body.menu_item_id);
+    const ids = tx(db, () => lines.map(({ menu_item_id, qty }) => {
+      const m = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(menu_item_id);
       if (!m || !m.active) throw notFound('Món không có trong thực đơn');
       if (m.stock !== null) {
-        if (m.stock < body.qty) throw conflict(`${m.name} chỉ còn ${m.stock}`);
-        db.prepare('UPDATE menu_items SET stock = stock - ? WHERE id = ?').run(body.qty, m.id);
+        if (m.stock < qty) throw conflict(`${m.name} chỉ còn ${m.stock}`);
+        db.prepare('UPDATE menu_items SET stock = stock - ? WHERE id = ?').run(qty, m.id);
       }
       const id = uuid();
       db.prepare('INSERT INTO stay_items (id, stay_id, menu_item_id, name, unit_price, unit_cost, qty, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)').run(
-        id, s.id, m.id, m.name, m.price, m.cost, body.qty, req.user.id, nowIso(),
+        id, s.id, m.id, m.name, m.price, m.cost, qty, req.user.id, nowIso(),
       );
       return id;
-    });
-    audit(db, req, 'stay.add_item', 'stay', s.id, { item_id: itemId, menu_item_id: body.menu_item_id, qty: body.qty });
+    }));
+    lines.forEach((l, i) => audit(db, req, 'stay.add_item', 'stay', s.id, { item_id: ids[i], menu_item_id: l.menu_item_id, qty: l.qty }));
     res.status(201).json({ stay: getStay(s.id) });
   });
 
@@ -239,7 +229,7 @@ export default function stayRoutes(db) {
       notify(db, owner, {
         type: 'loyalty.update', title: 'Điểm thân thiết',
         body: `${result.pointsUsed ? `Bạn đã dùng ${result.pointsUsed} điểm. ` : ''}${result.earned ? `Bạn nhận thêm ${result.earned} điểm. ` : ''}Số dư: ${loyaltyBalance(db, owner)} điểm.`,
-        entity: 'stay', entityId: s.id, dedupe: `loyalty:${s.id}`,
+        entity: 'booking', entityId: s.booking_id, dedupe: `loyalty:${s.id}`,
       });
     }
     audit(db, req, 'stay.check_out', 'stay', s.id, {

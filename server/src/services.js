@@ -25,11 +25,29 @@ export function getBookingOr404(db, id) {
   return b;
 }
 
+export function getStayOr404(db, id) {
+  const s = db
+    .prepare(
+      `SELECT s.*, r.code AS room_code, rt.name AS room_type, rt.price_per_hour, b.end_at, b.start_at, b.guests, b.note,
+              COALESCE(u.full_name, b.guest_name) AS customer_name
+       FROM stays s JOIN rooms r ON r.id = s.room_id JOIN room_types rt ON rt.id = r.room_type_id
+       JOIN bookings b ON b.id = s.booking_id LEFT JOIN users u ON u.id = b.user_id WHERE s.id = ?`,
+    )
+    .get(id);
+  if (!s) throw notFound('Không tìm thấy phiên hát');
+  s.items = db.prepare('SELECT id, menu_item_id, name, unit_price, qty, voided, created_at FROM stay_items WHERE stay_id = ? ORDER BY created_at').all(s.id);
+  s.items_total = s.items.filter((i) => !i.voided).reduce((sum, i) => sum + i.unit_price * i.qty, 0);
+  return s;
+}
+
 /** Khoảng [startIso, endIso) cộng đệm dọn phòng hai đầu: hai ca phải cách nhau ít nhất CLEANING_BUFFER_MINUTES. */
 export function withBuffer(startIso, endIso) {
   const buf = CLEANING_BUFFER_MINUTES * 60000;
   return [new Date(Date.parse(startIso) - buf).toISOString(), new Date(Date.parse(endIso) + buf).toISOString()];
 }
+
+/** Giờ kết thúc thực tế của một đơn trong SQL (tham số: hiện tại): khách hát quá giờ vẫn đang chiếm phòng đến lúc này. */
+export const BUSY_UNTIL = "CASE WHEN status = 'checked_in' THEN MAX(end_at, ?) ELSE end_at END";
 
 /** Phòng có trống trong [startIso, endIso) không? (có đệm dọn phòng; bỏ qua đơn excludeId). */
 export function isRoomFree(db, roomId, startIso, endIso, excludeId = null) {
@@ -39,11 +57,11 @@ export function isRoomFree(db, roomId, startIso, endIso, excludeId = null) {
     .prepare(
       `SELECT 1 FROM bookings
        WHERE room_id = ? AND id IS NOT ?
-         AND start_at < ? AND end_at > ?
+         AND start_at < ? AND ${BUSY_UNTIL} > ?
          AND (status IN ('confirmed','checked_in') OR (status = 'pending' AND created_at > ?))
        LIMIT 1`,
     )
-    .get(roomId, excludeId, to, from, holdCutoff);
+    .get(roomId, excludeId, to, nowIso(), from, holdCutoff);
   return !hit;
 }
 
