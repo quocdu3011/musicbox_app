@@ -13,6 +13,7 @@ import { computeAmount } from '../src/pricing.js';
 import { sha256 } from '../src/auth.js';
 import { expireBookings, notify, sendReminders } from '../src/services.js';
 import { addHistory } from '../scripts/demo-history.js';
+import { runSecurityDemo } from '../scripts/security-demo.js';
 
 let server, base, db;
 const tok = {};
@@ -1490,4 +1491,20 @@ test('đơn mới của khách báo cho mọi nhân viên đang làm khi đã c�
   const pending = await make(customer, { at: 700 });
   await call('POST', `/bookings/${pending.id}/cancel`, { token: customer });
   assert.equal((await inbox(A.staff)).length, 2);
+});
+
+test('production từ chối JWT_SECRET quá ngắn', () => {
+  const r = spawnSync(process.execPath, ['src/index.js'], {
+    cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 15000,
+    env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: 'ngan', DB_FILE: ':memory:', TRUST_PROXY: '1' },
+  });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /32 ký tự/);
+});
+
+test('kịch bản kiểm thử bảo mật: mọi ca hợp lệ và ca vi phạm đúng như mong đợi', async () => {
+  const cases = await runSecurityDemo();
+  assert.ok(cases.length >= 25);
+  assert.deepEqual(cases.filter((c) => !c.ok), []);
+  assert.ok(cases.some((c) => c.kind === 'Hợp lệ') && cases.some((c) => c.kind === 'Vi phạm'));
 });

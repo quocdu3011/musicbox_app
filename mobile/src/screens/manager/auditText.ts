@@ -2,7 +2,7 @@ import { CATEGORY_LABEL, EXPENSE_LABEL, KIND_LABEL, METHOD_LABEL, ROLE_LABEL, RO
 
 const TITLE: Record<string, string> = {
   'auth.login': 'Đăng nhập', 'auth.login_failed': 'Đăng nhập sai', 'auth.login_locked': 'Khóa đăng nhập do sai nhiều lần', 'auth.login_blocked': 'Chặn đăng nhập',
-  'auth.refresh_reuse': 'Phát hiện dùng lại phiên cũ', 'auth.change_password': 'Đổi mật khẩu',
+  'auth.refresh_reuse': 'Phát hiện dùng lại phiên cũ', 'auth.change_password': 'Đổi mật khẩu', 'auth.change_password_failed': 'Đổi mật khẩu thất bại',
   'booking.create': 'Tạo đơn đặt phòng', 'booking.cancel': 'Hủy đơn đặt phòng', 'booking.expire': 'Đơn hết hạn giữ chỗ', 'booking.no_show': 'Khách không đến',
   'payment.deposit': 'Thu tiền cọc', 'payment.refund': 'Hoàn tiền',
   'stay.check_in': 'Nhận phòng', 'stay.walk_in': 'Mở phòng khách vãng lai', 'stay.extend': 'Gia hạn giờ hát', 'stay.change_room': 'Đổi phòng', 'stay.add_item': 'Gọi món',
@@ -12,7 +12,7 @@ const TITLE: Record<string, string> = {
   'price_rule.create': 'Thêm khung giá', 'price_rule.delete': 'Xóa khung giá', 'holiday.create': 'Thêm ngày lễ', 'holiday.delete': 'Xóa ngày lễ',
   'promo.create': 'Tạo mã khuyến mãi', 'promo.update': 'Sửa mã khuyến mãi', 'expense.create': 'Ghi khoản chi', 'expense.void': 'Hủy khoản chi',
   'shift.schedule': 'Xếp ca', 'shift.delete': 'Xóa ca', 'shift.open': 'Mở ca', 'shift.close': 'Đóng ca',
-  'user.create': 'Tạo tài khoản', 'user.update': 'Sửa tài khoản', 'user.update_profile': 'Sửa hồ sơ cá nhân', 'customer.view': 'Xem hồ sơ khách', 'report.view': 'Xem báo cáo',
+  'user.register': 'Khách đăng ký', 'user.create': 'Tạo tài khoản', 'user.update': 'Sửa tài khoản', 'user.update_profile': 'Sửa hồ sơ cá nhân', 'customer.view': 'Xem hồ sơ khách', 'report.view': 'Xem báo cáo',
 };
 /** Thao tác chưa có tên tiếng Việt thì hiện nguyên mã, không giấu. */
 export const auditTitle = (action: string) => TITLE[action] ?? action;

@@ -4,18 +4,18 @@ import { readFileSync } from 'node:fs';
 import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { seed } from './seed.js';
-import { config } from './auth.js';
 import { expireBookings, sendReminders } from './services.js';
 
 const db = openDb();
 if (process.env.NODE_ENV !== 'production') seed(db);
-if (process.env.NODE_ENV === 'production' && config.jwtSecret === 'dev-only-secret-change-me') {
-  console.error('Thiếu JWT_SECRET ở môi trường production');
+// HS256 cần khóa đủ dài (≥ 32 ký tự), nếu không có thể bị dò ngoại tuyến từ một token bất kỳ.
+if (process.env.NODE_ENV === 'production' && (process.env.JWT_SECRET ?? '').length < 32) {
+  console.error('Production cần JWT_SECRET dài ít nhất 32 ký tự (ví dụ: openssl rand -hex 32)');
   process.exit(1);
 }
 
-if (config.jwtSecret === 'dev-only-secret-change-me') {
-  console.warn('CẢNH BÁO: đang dùng JWT_SECRET mặc định, chỉ dùng khi phát triển.');
+if (!process.env.JWT_SECRET) {
+  console.warn('Chưa đặt JWT_SECRET: dùng khóa ngẫu nhiên cho lần chạy này (chỉ khi phát triển).');
 }
 
 const sweep = () => {

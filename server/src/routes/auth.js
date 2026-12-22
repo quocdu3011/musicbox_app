@@ -140,7 +140,12 @@ export default function authRoutes(db) {
   r.post('/change-password', auth, (req, res) => {
     const b = parse(z.object({ old_password: z.string().min(1), new_password: passwordRule }), req.body);
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-    if (!verifyPassword(b.old_password, user.password_hash)) throw badRequest('Mật khẩu cũ không đúng');
+    ipGuard(db, req.ip); // token bị đánh cắp không dùng để dò mật khẩu qua đây được
+    if (!verifyPassword(b.old_password, user.password_hash)) {
+      ipFail(db, req.ip);
+      audit(db, req, 'auth.change_password_failed', 'user', user.id);
+      throw badRequest('Mật khẩu cũ không đúng');
+    }
     db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(b.new_password), user.id);
     db.prepare('UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?').run(user.id);
     audit(db, req, 'auth.change_password', 'user', user.id);

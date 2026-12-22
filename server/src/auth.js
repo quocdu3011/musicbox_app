@@ -4,7 +4,9 @@ import { forbidden, unauthorized, uuid, nowIso } from './errors.js';
 import { ipGuard, ipFail } from './ratelimit.js';
 
 export const config = {
-  jwtSecret: process.env.JWT_SECRET || 'dev-only-secret-change-me',
+  // Không đặt JWT_SECRET (chỉ được phép khi phát triển) thì sinh khóa ngẫu nhiên cho mỗi lần chạy: không có khóa nào nằm
+  // trong mã nguồn để giả token. Khởi động lại server thì access token cũ hỏng, app tự lấy token mới bằng refresh token.
+  jwtSecret: process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex'),
   accessTtl: '15m',
   refreshDays: 7,
 };
