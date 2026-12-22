@@ -173,6 +173,7 @@ describe('nghiệp vụ trong khu quản trị', () => {
     expect(auditDetail({ before: { price: 10000, active: true }, change: { price: 12000, active: true } })).toBe('Giá bán: 10.000đ → 12.000đ');
     expect(auditDetail({ from: 'cleaning', to: 'available', la: 1 })).toBe('Từ: Đang dọn · Sang: Trống');
     expect(auditDetail({ from: '3001ac6d-1c9e-44b0-8b6b-fc786133a126' })).toBe('');
+    expect(auditDetail({ from: '2026-03-01', to: '2026-03-10' })).toBe('Từ: 2026-03-01 · Đến: 2026-03-10');
     expect(auditDetail(null)).toBe('');
   });
 });

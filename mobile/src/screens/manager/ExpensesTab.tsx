@@ -5,7 +5,7 @@ import { Donut } from '../../charts';
 import { Button, Card, Empty, ErrorBox, Field, H, Row, SkeletonCards, T, confirm, useAction, useGet } from '../../ui';
 import { EXPENSE_LABEL, PeriodKey, isValidDate, isoDateVn, money, periodRange } from '../../format';
 import { SERIES, useTheme } from '../../theme';
-import { Choice, FormSheet, PeriodPicker, between, grow, intOf, optionsOf } from './shared';
+import { Choice, Filter, FormSheet, PeriodPicker, between, grow, intOf, optionsOf } from './shared';
 
 interface Expense { id: string; spent_on: string; category: string; amount: number; note: string | null }
 const CATS = optionsOf(EXPENSE_LABEL);
@@ -33,7 +33,7 @@ export function ExpensesTab() {
       {loading && !data ? <SkeletonCards /> : null}
       {data ? <H>Tổng chi: {money(data.total)}</H> : null}
       {slices.length ? <Card><Donut title="Chi phí theo nhóm" slices={slices} /></Card> : null}
-      <Choice options={[{ key: '', label: 'Mọi nhóm' }, ...CATS]} value={filter} onChange={setFilter} />
+      <Filter options={[{ key: '', label: 'Mọi nhóm' }, ...CATS]} value={filter} onChange={setFilter} />
       {data && list.length === 0 ? <Empty icon="wallet" text="Không có khoản chi nào" /> : null}
       {list.map(e => (
         <Card key={e.id}>

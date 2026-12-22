@@ -6,7 +6,7 @@ import { useAuth } from '../../AuthContext';
 import { Badge, Button, Card, Empty, ErrorBox, Field, H, Row, SkeletonCards, T, confirm, useAction, useGet, usePasswordPrompt } from '../../ui';
 import { ROLE_LABEL } from '../../format';
 import { useTheme } from '../../theme';
-import { Choice, FormSheet, between, grow } from './shared';
+import { Choice, Filter, FormSheet, between, grow } from './shared';
 
 type Row_ = User & { active: boolean };
 const FILTERS = [{ key: 'team', label: 'Nhân sự' }, { key: 'staff', label: 'Nhân viên' }, { key: 'manager', label: 'Quản lý' }, { key: 'customer', label: 'Khách hàng' }, { key: 'locked', label: 'Đã khóa' }];
@@ -42,7 +42,7 @@ export function UsersTab() {
     <>
       {node}
       <Button title="Thêm nhân sự" icon="plus" onPress={() => { setName(''); setEmail(''); setPw(''); setMyPw(''); setAdding(true); }} />
-      <Choice options={FILTERS} value={filter} onChange={setFilter} />
+      <Filter options={FILTERS} value={filter} onChange={setFilter} />
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
       {loading && !data ? <SkeletonCards /> : null}
       {data ? <H>Tài khoản ({list.length})</H> : null}

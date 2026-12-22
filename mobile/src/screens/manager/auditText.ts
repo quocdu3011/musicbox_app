@@ -50,7 +50,8 @@ export function auditDetail(detail: unknown): string {
     if (!field || v === null || v === undefined || v === '' || isObject(v) || UUID.test(String(v))) {
       continue;
     }
-    const [label, show] = field;
+    const [name, show] = field;
+    const label = k === 'to' && /^\d{4}-/.test(String(v)) ? 'Đến' : name; // khoảng ngày của báo cáo, không phải trạng thái phòng
     const old = before[k];
     if (old === v) {
       continue;

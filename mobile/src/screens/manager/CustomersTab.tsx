@@ -4,7 +4,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { BookingStatus, Customer } from '../../types';
 import { Badge, BottomSheet, Card, Empty, ErrorBox, H, KV, ListRow, Row, SkeletonCards, T, useGet } from '../../ui';
 import { BOOKING_STATUS, fmtDate, fmtRange, money } from '../../format';
-import { Choice, SearchField, between, grow } from './shared';
+import { Filter, SearchField, between, grow } from './shared';
 
 type Sort = 'spent' | 'visits' | 'recent' | 'new';
 const SORTS: { key: Sort; label: string }[] = [
@@ -26,7 +26,7 @@ export function CustomersTab() {
   return (
     <>
       <SearchField label="Tìm theo tên, email, số điện thoại" onSearch={setQ} />
-      <Choice options={SORTS} value={sort} onChange={setSort} />
+      <Filter options={SORTS} value={sort} onChange={setSort} />
       {list.error ? <ErrorBox message={list.error} onRetry={list.reload} /> : null}
       {list.loading && !list.data ? <SkeletonCards /> : null}
       {list.data ? <H>Khách hàng ({list.data.total})</H> : null}

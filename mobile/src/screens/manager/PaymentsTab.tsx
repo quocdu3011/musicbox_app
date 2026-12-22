@@ -5,7 +5,7 @@ import { post } from '../../api';
 import { Button, Card, Empty, ErrorBox, Field, H, KV, LoadMore, Row, SkeletonCards, T, useGet, usePaged } from '../../ui';
 import { KIND_LABEL, METHOD_LABEL, PeriodKey, fmtDateTime, money, periodRange } from '../../format';
 import { useTheme } from '../../theme';
-import { Choice, FormSheet, PeriodPicker, between, grow, optionsOf } from './shared';
+import { Filter, FormSheet, PeriodPicker, between, grow, optionsOf } from './shared';
 
 const KINDS = [{ key: '', label: 'Mọi loại' }, ...optionsOf(KIND_LABEL)];
 const METHODS = [{ key: '', label: 'Mọi phương thức' }, ...optionsOf({ ...METHOD_LABEL, sandbox: 'Online' })];
@@ -28,8 +28,8 @@ export function PaymentsTab() {
   return (
     <>
       <PeriodPicker value={period} onChange={setPeriod} />
-      <Choice options={KINDS} value={kind} onChange={setKind} />
-      <Choice options={METHODS} value={method} onChange={setMethod} />
+      <Filter options={KINDS} value={kind} onChange={setKind} />
+      <Filter options={METHODS} value={method} onChange={setMethod} />
       {s ? (
         <Card>
           <KV k="Số giao dịch" v={String(s.count)} />

@@ -5,7 +5,7 @@ import { del, post } from '../../api';
 import { Badge, Button, Card, Empty, ErrorBox, H, KV, Row, SkeletonCards, Stepper, T, confirm, useAction, useGet } from '../../ui';
 import { cashDiffText, dowLabel, fmtDateTime, fmtTime, isoDateVn, money, vnToIso } from '../../format';
 import { useTheme } from '../../theme';
-import { Choice, FormSheet, between, grow } from './shared';
+import { Choice, Filter, FormSheet, between, grow } from './shared';
 
 const FILTERS = [
   { key: 'all', label: 'Tất cả' },
@@ -40,10 +40,10 @@ export function ShiftsTab() {
   return (
     <>
       <Button title="Xếp ca mới" icon="plus" onPress={() => setAdding(true)} />
-      <Choice options={FILTERS} value={filter} onChange={setFilter} />
+      <Filter options={FILTERS} value={filter} onChange={setFilter} />
       {shifts.error ? <ErrorBox message={shifts.error} onRetry={shifts.reload} /> : null}
       {shifts.loading && !shifts.data ? <SkeletonCards /> : null}
-      <H>Lịch ca</H>
+      {shifts.data ? <H>Lịch ca ({list.length})</H> : null}
       {shifts.data && list.length === 0 ? <Empty icon="clock" text="Không có ca nào" /> : null}
       {list.map(s => (
         <Card key={s.id}>

@@ -11,6 +11,7 @@ export default function auditRoutes(db) {
       z.object({
         action: z.string().max(60).optional(),
         group: z.string().regex(/^[a-z_]{1,30}$/).optional(), // phần trước dấu chấm, vd. 'stay'
+        exclude: z.string().regex(/^[a-z_]{1,30}$/).optional(), // bỏ một nhóm, vd. 'report' vì mỗi lần mở Tổng quan ghi nhiều dòng
         user_id: z.string().uuid().optional(),
         limit: z.coerce.number().int().min(1).max(500).default(100),
         before: z.string().max(300).optional(),
@@ -21,6 +22,7 @@ export default function auditRoutes(db) {
     const args = [];
     if (q.action) { where.push('a.action = ?'); args.push(q.action); }
     if (q.group) { where.push("substr(a.action, 1, ?) = ?"); args.push(q.group.length + 1, `${q.group}.`); }
+    if (q.exclude) { where.push('substr(a.action, 1, ?) != ?'); args.push(q.exclude.length + 1, `${q.exclude}.`); }
     if (q.user_id) { where.push('a.user_id = ?'); args.push(q.user_id); }
     const cur = afterCursor(q.before, 'a.created_at', 'a.id');
     if (cur.sql) { where.push(cur.sql); args.push(...cur.args); }

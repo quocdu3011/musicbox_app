@@ -1340,6 +1340,11 @@ test('đối soát ca chỉ tính tiền mặt; nhập kho cộng dồn; nhật 
 
   const logs = (await call('GET', '/audit?group=menu', { token: A.manager })).body.logs;
   assert.deepEqual(logs.map((x) => x.action), ['menu.restock']);
+  await call('GET', '/reports/summary', { token: A.manager });
+  const actions = async (q) => (await call('GET', `/audit?${q}`, { token: A.manager })).body.logs.map((x) => x.action);
+  assert.ok((await actions('')).includes('report.view'));
+  const rest = await actions('exclude=report');
+  assert.ok(!rest.includes('report.view') && rest.includes('menu.restock'));
 });
 
 test('dữ liệu lịch sử giả: tiền khớp nhau, không chồng giờ phòng, chạy lại không nhân đôi', async (t) => {

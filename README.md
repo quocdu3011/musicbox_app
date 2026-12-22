@@ -17,7 +17,13 @@ Yêu cầu Node.js 22.5+ (đã thử trên Node 26).
 cd server
 npm install
 npm start        # http://localhost:3000, tự tạo musicbox.db và dữ liệu mẫu
-npm test         # 12 test tích hợp
+npm test         # test tích hợp
+```
+
+Muốn xem biểu đồ quản trị có số liệu, tạo 60 ngày lịch sử giả (tự sao lưu `musicbox.db` trước khi ghi, chạy lại thì bỏ qua):
+
+```powershell
+npm run demo:history
 ```
 
 Tài khoản demo (chỉ dùng khi phát triển):
@@ -47,7 +53,8 @@ Tài khoản demo (chỉ dùng khi phát triển):
 | Gọi món | `POST /stays/:id/items`, `DELETE /stays/:id/items/:itemId` (hủy dòng, hoàn kho) | nhân viên+ |
 | Thanh toán | `GET /payments`, `POST /payments/:id/refund` | đăng nhập / quản lý |
 | Ca làm | `POST /shifts/open`, `/shifts/close`, `GET /shifts`, `POST /shifts`, `DELETE /shifts/:id` | nhân viên+ / quản lý xếp ca |
-| Báo cáo | `GET /reports/summary`, `/reports/revenue`, `/reports/by-room`, `/reports/by-staff`, `/reports/occupancy`, `/reports/profit`, `/reports/items` | quản lý |
+| Khách hàng | `GET /customers?q&sort`, `GET /customers/:id` | quản lý |
+| Báo cáo | `GET /reports/overview?from&to`, `/reports/attention`, `/reports/summary`, `/reports/revenue`, `/reports/by-room`, `/reports/by-staff`, `/reports/occupancy`, `/reports/profit`, `/reports/items` | quản lý |
 | Quản trị | `GET/POST/PATCH /users`, `GET /audit` | quản lý |
 
 ## Quy tắc nghiệp vụ

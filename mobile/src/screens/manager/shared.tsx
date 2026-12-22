@@ -1,22 +1,31 @@
 import React, { useEffect, useState } from 'react';
+import { ScrollView } from 'react-native';
 import { errorMessage } from '../../api';
 import { PERIODS, PeriodKey } from '../../format';
 import { BottomSheet, Button, Chip, ErrorBox, Field, Row, useToast } from '../../ui';
+import { space } from '../../theme';
 
 const wrap = { flexWrap: 'wrap' } as const;
 export const between = { justifyContent: 'space-between' } as const;
 export const grow = { flex: 1 } as const;
 
-/** Hàng chip chọn một trong nhiều giá trị (bộ lọc, phân loại). */
-export function Choice<K extends string>({ options, value, onChange }: { options: { key: K; label: string }[]; value: K; onChange: (k: K) => void }) {
-  return (
-    <Row style={wrap}>
-      {options.map(o => <Chip key={o.key} label={o.label} active={value === o.key} onPress={() => onChange(o.key)} />)}
-    </Row>
-  );
-}
+type ChoiceProps<K extends string> = { options: { key: K; label: string }[]; value: K; onChange: (k: K) => void };
 
-export const PeriodPicker = ({ value, onChange }: { value: PeriodKey; onChange: (k: PeriodKey) => void }) => <Choice options={PERIODS} value={value} onChange={onChange} />;
+/** Nhóm chip chọn một giá trị trong biểu mẫu: xuống dòng để thấy đủ mọi lựa chọn. */
+export function Choice<K extends string>(p: ChoiceProps<K>) {
+  return <Row style={wrap}>{chips(p)}</Row>;
+}
+/** Bộ lọc trên đầu danh sách: một hàng cuộn ngang để không đẩy nội dung xuống. */
+export function Filter<K extends string>(p: ChoiceProps<K>) {
+  return <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={bleed} contentContainerStyle={bleedInner}>{chips(p)}</ScrollView>;
+}
+function chips<K extends string>({ options, value, onChange }: ChoiceProps<K>) {
+  return options.map(o => <Chip key={o.key} label={o.label} active={value === o.key} onPress={() => onChange(o.key)} />);
+}
+const bleed = { marginHorizontal: -space.lg, marginTop: space.xs, flexGrow: 0 }; // tràn ra sát mép màn hình để chip bị cắt báo hiệu còn cuộn được
+const bleedInner = { paddingHorizontal: space.lg };
+
+export const PeriodPicker = ({ value, onChange }: { value: PeriodKey; onChange: (k: PeriodKey) => void }) => <Filter options={PERIODS} value={value} onChange={onChange} />;
 
 export const optionsOf = (labels: Record<string, string>) => Object.entries(labels).map(([key, label]) => ({ key, label }));
 

@@ -158,10 +158,10 @@ export function DashboardScreen() {
 
       {items.data ? (
         <>
-          <H>Món bán chạy</H>
+          <H>Món doanh thu cao</H>
           <Card>
             {items.data.rows.length ? (
-              <RankList rows={items.data.rows.slice(0, 5).map(r => ({ key: r.name, title: r.name, value: r.revenue, detail: `${r.qty} phần · lãi gộp ${money(r.gross_profit)}` }))} />
+              <RankList rows={[...items.data.rows].sort((x, y) => y.revenue - x.revenue).slice(0, 5).map(r => ({ key: r.name, title: r.name, value: r.revenue, detail: `${r.qty} phần · lãi gộp ${money(r.gross_profit)}` }))} />
             ) : <Empty icon="utensils" text="Chưa bán món nào trong kỳ này" />}
           </Card>
         </>
