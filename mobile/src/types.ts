@@ -114,6 +114,8 @@ export interface MenuItem {
   cost: number;
   stock: number | null;
   active: boolean;
+  /** Đường dẫn tương đối trên server, đổi mỗi khi thay ảnh; null nếu chưa có ảnh. */
+  image?: string | null;
 }
 
 export interface Shift {

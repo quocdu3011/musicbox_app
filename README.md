@@ -26,6 +26,8 @@ Muốn xem biểu đồ quản trị có số liệu, tạo 60 ngày lịch sử
 npm run demo:history
 ```
 
+Cơ sở dữ liệu tạo từ trước chưa có ảnh món mẫu: chạy `npm run demo:images` để gắn (nguồn ảnh ở `server/assets/menu/NGUON.md`).
+
 Tài khoản demo (chỉ dùng khi phát triển):
 
 | Vai trò | Email | Mật khẩu |
@@ -53,6 +55,7 @@ Tài khoản demo (chỉ dùng khi phát triển):
 | Gọi món | `POST /stays/:id/items`, `DELETE /stays/:id/items/:itemId` (hủy dòng, hoàn kho) | nhân viên+ |
 | Thanh toán | `GET /payments`, `POST /payments/:id/refund` | đăng nhập / quản lý |
 | Ca làm | `POST /shifts/open`, `/shifts/close`, `GET /shifts`, `POST /shifts`, `DELETE /shifts/:id` | nhân viên+ / quản lý xếp ca |
+| Ảnh món | `PUT`, `DELETE /menu/:id/image` (quản lý); `GET /menu-images/:id` | công khai (chỉ xem) |
 | Khách hàng | `GET /customers?q&sort`, `GET /customers/:id` | quản lý |
 | Báo cáo | `GET /reports/overview?from&to`, `/reports/attention`, `/reports/summary`, `/reports/revenue`, `/reports/by-room`, `/reports/by-staff`, `/reports/occupancy`, `/reports/profit`, `/reports/items` | quản lý |
 | Quản trị | `GET/POST/PATCH /users`, `GET /audit` | quản lý |

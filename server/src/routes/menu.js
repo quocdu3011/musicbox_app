@@ -1,14 +1,31 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { conflict, notFound, uuid, parse } from '../errors.js';
+import { badRequest, conflict, notFound, nowIso, uuid, parse } from '../errors.js';
 import { audit } from '../audit.js';
+
+/** Loại ảnh theo byte đầu của tệp, không tin tên tệp hay loại do client khai. null nếu không phải ảnh được hỗ trợ. */
+function imageType(buf) {
+  if (buf.subarray(0, 3).toString('hex') === 'ffd8ff') return 'image/jpeg';
+  if (buf.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'image/png';
+  if (buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return null;
+}
+
+/** Ảnh món là công khai: thành phần Image của app không tự làm mới token được, và ảnh không có dữ liệu riêng tư. */
+export const menuImage = (db) => (req, res) => {
+  const img = db.prepare('SELECT mime, data FROM menu_images WHERE item_id = ?').get(req.params.id);
+  if (!img) throw notFound('Món chưa có ảnh');
+  // Đường dẫn có ?v= đổi theo mỗi lần thay ảnh nên lưu đệm lâu được
+  res.set('Cache-Control', 'public, max-age=31536000, immutable').type(img.mime).send(Buffer.from(img.data));
+};
 
 // Thực đơn đồ ăn/uống. Mount kèm requireRole('staff','manager'); chỉnh sửa chỉ quản lý.
 export default function menuRoutes(db, { manager }) {
   const r = Router();
 
   r.get('/', (_req, res) => {
-    res.json({ items: db.prepare('SELECT * FROM menu_items ORDER BY category, name').all().map((i) => ({ ...i, active: !!i.active })) });
+    const rows = db.prepare('SELECT m.*, g.updated_at AS v FROM menu_items m LEFT JOIN menu_images g ON g.item_id = m.id ORDER BY m.category, m.name').all();
+    res.json({ items: rows.map(({ v, ...i }) => ({ ...i, active: !!i.active, image: v ? `/menu-images/${i.id}?v=${Date.parse(v)}` : null })) });
   });
 
   const fields = {
@@ -49,6 +66,29 @@ export default function menuRoutes(db, { manager }) {
     db.prepare('UPDATE menu_items SET stock = stock + ? WHERE id = ?').run(b.qty, cur.id);
     audit(db, req, 'menu.restock', 'menu_item', cur.id, { name: cur.name, qty: b.qty, before: cur.stock });
     res.json({ stock: cur.stock + b.qty });
+  });
+
+  const itemOr404 = (id) => {
+    const m = db.prepare('SELECT id, name FROM menu_items WHERE id = ?').get(id);
+    if (!m) throw notFound('Không tìm thấy món');
+    return m;
+  };
+
+  r.put('/:id/image', manager, (req, res) => {
+    const m = itemOr404(req.params.id);
+    const data = Buffer.from(parse(z.object({ data: z.string().min(1) }), req.body).data, 'base64');
+    const mime = imageType(data);
+    if (!mime) throw badRequest('Chỉ nhận ảnh JPEG, PNG hoặc WebP');
+    db.prepare('INSERT OR REPLACE INTO menu_images (item_id, mime, data, updated_at) VALUES (?,?,?,?)').run(m.id, mime, data, nowIso());
+    audit(db, req, 'menu.set_image', 'menu_item', m.id, { name: m.name });
+    res.json({ ok: true });
+  });
+
+  r.delete('/:id/image', manager, (req, res) => {
+    const m = itemOr404(req.params.id);
+    if (!db.prepare('DELETE FROM menu_images WHERE item_id = ?').run(m.id).changes) throw notFound('Món chưa có ảnh');
+    audit(db, req, 'menu.remove_image', 'menu_item', m.id, { name: m.name });
+    res.json({ ok: true });
   });
 
   return r;

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import type { MenuItem } from '../../types';
-import { patch, post } from '../../api';
-import { Badge, Button, Card, Empty, ErrorBox, Field, H, Row, SkeletonCards, T, useAction, useGet } from '../../ui';
+import { launchImageLibrary } from 'react-native-image-picker';
+import { del, patch, post, put } from '../../api';
+import { Badge, Button, Card, Empty, ErrorBox, Field, H, Row, SkeletonCards, T, Thumb, useAction, useGet } from '../../ui';
 import { CATEGORY_LABEL, money, percent } from '../../format';
 import { useTheme } from '../../theme';
 import { Choice, Filter, FormSheet, between, grow, intOf, optionsOf } from './shared';
@@ -19,25 +20,50 @@ export function MenuTab() {
   const [filter, setFilter] = useState('all');
   const [editing, setEditing] = useState<MenuItem | 'new' | null>(null);
   const [f, setF] = useState(blank);
+  const [photo, setPhoto] = useState<string | null | undefined>(undefined); // base64 mới chọn; null = bỏ ảnh; undefined = không đổi
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [restock, setRestock] = useState<MenuItem | null>(null);
   const [qty, setQty] = useState('');
   const set = (k: keyof typeof blank) => (v: string) => setF(x => ({ ...x, [k]: v }));
 
   const open = (m: MenuItem | 'new') => {
     setF(m === 'new' ? blank : { name: m.name, category: m.category, price: String(m.price), cost: String(m.cost), stock: m.stock === null ? '' : String(m.stock) });
+    setPhoto(undefined);
+    setPhotoError(null);
     setEditing(m);
   };
+  const pick = async () => {
+    setPhotoError(null);
+    // Thu nhỏ ngay trên máy: ảnh chỉ hiện ở ô nhỏ, và server giới hạn 1 MB
+    const r = await launchImageLibrary({ mediaType: 'photo', maxWidth: 640, maxHeight: 640, quality: 0.7, includeBase64: true });
+    if (r.errorCode) {
+      setPhotoError('Không mở được ảnh, hãy thử ảnh khác.');
+    } else if (r.assets?.[0]?.base64) {
+      setPhoto(r.assets[0].base64);
+    }
+  };
+  const current = editing && editing !== 'new' ? editing.image ?? null : null;
+  const preview = photo ? `data:image/jpeg;base64,${photo}` : photo === null ? null : current;
   const price = intOf(f.price);
   const cost = intOf(f.cost) ?? 0;
   const stock = intOf(f.stock);
   const valid = f.name.trim().length > 0 && price !== null && ![price, cost, stock].some(Number.isNaN);
   const save = async () => {
     const body = { name: f.name.trim(), category: f.category, price, cost };
+    let id: string;
     if (editing === 'new') {
-      await post('/menu', { ...body, stock });
+      id = (await post<{ id: string }>('/menu', { ...body, stock })).id;
+      // Món đã tạo: nếu gửi ảnh lỗi thì lần bấm Lưu sau là sửa món này, không tạo thêm món trùng.
+      setEditing({ ...body, id, stock, active: true, image: null } as MenuItem);
     } else {
+      id = editing!.id;
       // Chỉ gửi tồn kho khi thật sự sửa, nếu không sẽ ghi đè số vừa bán trong lúc đang mở biểu mẫu.
       await patch(`/menu/${editing!.id}`, { ...body, ...(stock !== editing!.stock ? { stock } : {}) });
+    }
+    if (photo) {
+      await put(`/menu/${id}/image`, { data: photo });
+    } else if (photo === null && current) {
+      await del(`/menu/${id}/image`);
     }
     await reload();
   };
@@ -55,15 +81,16 @@ export function MenuTab() {
       {items.map(m => (
         <Card key={m.id}>
           <Row style={between}>
+            <Thumb path={m.image} icon="utensils" size={56} />
             <View style={grow}>
               <T bold>{m.name}</T>
               <T muted variant="caption">{CATEGORY_LABEL[m.category]} · {m.stock === null ? 'không theo dõi kho' : `còn ${m.stock}`}</T>
+              <T muted variant="caption">
+                Bán {money(m.price)} · vốn {money(m.cost)}{m.cost > 0 && m.price > 0 ? ` · lãi gộp ${percent((m.price - m.cost) / m.price)}` : m.cost === 0 ? ' · chưa nhập giá vốn' : ''}
+              </T>
             </View>
             {!m.active ? <Badge text="Ngừng bán" color={c.muted} /> : isLow(m) ? <Badge text={m.stock === 0 ? 'Hết hàng' : 'Sắp hết'} color={c.warning} /> : null}
           </Row>
-          <T muted variant="caption">
-            Bán {money(m.price)} · vốn {money(m.cost)}{m.cost > 0 && m.price > 0 ? ` · lãi gộp ${percent((m.price - m.cost) / m.price)}` : m.cost === 0 ? ' · chưa nhập giá vốn' : ''}
-          </T>
           <Row>
             <Button style={grow} size="sm" variant="ghost" title="Sửa" onPress={() => open(m)} />
             {m.stock !== null ? <Button style={grow} size="sm" variant="ghost" title="Nhập kho" onPress={() => { setQty(''); setRestock(m); }} /> : null}
@@ -73,6 +100,14 @@ export function MenuTab() {
       ))}
 
       <FormSheet visible={!!editing} title={editing === 'new' ? 'Thêm món' : 'Sửa món'} submit="Lưu món" okMsg="Đã lưu món." disabled={!valid} onSubmit={save} onClose={() => setEditing(null)}>
+        <Row>
+          <Thumb path={preview} icon="utensils" size={88} />
+          <View style={grow}>
+            <Button title={preview ? 'Đổi ảnh' : 'Chọn ảnh'} variant="secondary" size="sm" onPress={pick} />
+            {preview ? <Button title="Bỏ ảnh" variant="ghost" size="sm" onPress={() => setPhoto(null)} /> : null}
+          </View>
+        </Row>
+        {photoError ? <T color={c.danger} variant="caption">{photoError}</T> : null}
         <Field label="Tên món" value={f.name} onChangeText={set('name')} autoCapitalize="sentences" maxLength={80} />
         <Choice options={optionsOf(CATEGORY_LABEL)} value={f.category} onChange={set('category')} />
         <Field label="Giá bán (VND)" value={f.price} onChangeText={set('price')} keyboardType="number-pad" />

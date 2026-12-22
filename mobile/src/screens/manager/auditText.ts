@@ -7,7 +7,7 @@ const TITLE: Record<string, string> = {
   'payment.deposit': 'Thu tiền cọc', 'payment.refund': 'Hoàn tiền',
   'stay.check_in': 'Nhận phòng', 'stay.walk_in': 'Mở phòng khách vãng lai', 'stay.extend': 'Gia hạn giờ hát', 'stay.change_room': 'Đổi phòng', 'stay.add_item': 'Gọi món',
   'stay.void_item': 'Hủy món đã gọi', 'stay.check_out': 'Trả phòng', 'stay.pay': 'Thu tiền phiên hát',
-  'menu.create': 'Thêm món', 'menu.update': 'Sửa món', 'menu.restock': 'Nhập kho',
+  'menu.create': 'Thêm món', 'menu.update': 'Sửa món', 'menu.restock': 'Nhập kho', 'menu.set_image': 'Đổi ảnh món', 'menu.remove_image': 'Bỏ ảnh món',
   'room.create': 'Thêm phòng', 'room.set_status': 'Đổi trạng thái phòng', 'room_type.create': 'Thêm loại phòng', 'room_type.update': 'Sửa loại phòng',
   'price_rule.create': 'Thêm khung giá', 'price_rule.delete': 'Xóa khung giá', 'holiday.create': 'Thêm ngày lễ', 'holiday.delete': 'Xóa ngày lễ',
   'promo.create': 'Tạo mã khuyến mãi', 'promo.update': 'Sửa mã khuyến mãi', 'expense.create': 'Ghi khoản chi', 'expense.void': 'Hủy khoản chi',

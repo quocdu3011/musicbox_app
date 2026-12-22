@@ -4,6 +4,7 @@ import {
   AccessibilityInfo,
   ActivityIndicator,
   Animated,
+  Image,
   KeyboardAvoidingView,
   Pressable,
   RefreshControl,
@@ -16,6 +17,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+import { API_URL } from './config';
 import { Icon, IconName } from './icons';
 import { TOUCH, Variant, radius, space, statusColorOf, type as typeScale, useTheme, withAlpha } from './theme';
 
@@ -403,14 +405,29 @@ export function Badge({ text, status, color }: { text: string; status?: string; 
   );
 }
 
+/** Ảnh vuông bo góc; chưa có ảnh hoặc tải lỗi thì hiện icon. `path` là đường dẫn của server hoặc data URI. Ảnh chỉ trang trí, tên nằm cạnh. */
+export function Thumb({ path, icon, size = 48 }: { path?: string | null; icon: IconName; size?: number }) {
+  const { c } = useTheme();
+  const [failed, setFailed] = useState<string | null>(null);
+  return (
+    <View style={{ width: size, height: size, borderRadius: radius.md, backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', marginRight: space.md }}>
+      {path && failed !== path ? (
+        <Image source={{ uri: path.startsWith('/') ? API_URL + path : path }} onError={() => setFailed(path)} style={{ width: size, height: size }} accessible={false} />
+      ) : (
+        <Icon name={icon} size={Math.round(size * 0.45)} color={c.primaryText} />
+      )}
+    </View>
+  );
+}
+
 export function ListRow({
-  icon, title, subtitle, onPress, right, tone,
-}: { icon?: IconName; title: string; subtitle?: string; onPress?: () => void; right?: React.ReactNode; tone?: 'danger' }) {
+  icon, image, title, subtitle, onPress, right, tone,
+}: { icon?: IconName; /** Có truyền (kể cả null) thì hiện ô ảnh thay cho icon tròn. */ image?: string | null; title: string; subtitle?: string; onPress?: () => void; right?: React.ReactNode; tone?: 'danger' }) {
   const { c } = useTheme();
   const fg = tone === 'danger' ? c.danger : c.text;
   const body = (
     <>
-      {icon ? (
+      {icon && image !== undefined ? <Thumb path={image} icon={icon} /> : icon ? (
         <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: c.raised, alignItems: 'center', justifyContent: 'center', marginRight: space.md }}>
           <Icon name={icon} size={20} color={tone === 'danger' ? c.danger : c.primaryText} />
         </View>

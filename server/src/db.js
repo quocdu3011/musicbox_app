@@ -128,6 +128,14 @@ CREATE TABLE IF NOT EXISTS menu_items (
   active INTEGER NOT NULL DEFAULT 1
 );
 
+-- Ảnh món để riêng: danh sách thực đơn không phải đọc dữ liệu ảnh.
+CREATE TABLE IF NOT EXISTS menu_images (
+  item_id TEXT PRIMARY KEY REFERENCES menu_items(id),
+  mime TEXT NOT NULL,
+  data BLOB NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 -- Tên và đơn giá được chép vào dòng gọi món để hóa đơn không đổi khi thực đơn đổi giá.
 CREATE TABLE IF NOT EXISTS stay_items (
   id TEXT PRIMARY KEY,

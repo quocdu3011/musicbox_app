@@ -10,6 +10,7 @@ import { ToastProvider } from '../src/ui';
 
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({ useFocusEffect: (cb: () => void) => require('react').useEffect(cb, [cb]), useNavigation: () => ({ navigate: mockNavigate }) }));
+jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn() }));
 jest.mock('../src/storage', () => ({ saveSession: jest.fn(), clearSession: jest.fn(), loadSession: jest.fn() }));
 jest.mock('../src/AuthContext', () => ({ useAuth: () => ({ user: { id: 'm1', role: 'manager' } }) }));
 jest.setTimeout(30000);
@@ -133,6 +134,38 @@ describe('nghiệp vụ trong khu quản trị', () => {
     await type('Số lượng nhập thêm', '50');
     await press('Cộng vào kho');
     expect(post).toHaveBeenCalledWith('/menu/m1/restock', { qty: 50 });
+  });
+  test('ảnh món: gửi ảnh lỗi rồi lưu lại thì không tạo trùng món; bỏ ảnh; hủy chọn thì giữ nguyên', async () => {
+    const picker = require('react-native-image-picker').launchImageLibrary as jest.Mock;
+    mockGet({ '/menu': { items: [{ id: 'm1', name: 'Snack', category: 'food', price: 20000, cost: 9000, stock: null, active: true, image: '/menu-images/m1?v=1' }] } });
+    const post = jest.spyOn(api, 'post').mockResolvedValue({ id: 'moi' } as never);
+    const patch = jest.spyOn(api, 'patch').mockResolvedValue({} as never);
+    const del = jest.spyOn(api, 'del').mockResolvedValue({} as never);
+    const put = jest.spyOn(api, 'put').mockRejectedValueOnce(new api.ApiError(0, 'Mất mạng')).mockResolvedValue({} as never);
+    await openTab('menu');
+    await press('Thêm món');
+    await type('Tên món', 'Khô bò');
+    await type('Giá bán (VND)', '50000');
+    picker.mockResolvedValue({ assets: [{ base64: 'AAAA' }] });
+    await press('Chọn ảnh');
+    await press('Lưu món');
+    expect(texts()).toContain('Mất mạng');
+    await press('Lưu món');
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(patch).toHaveBeenCalledWith('/menu/moi', expect.objectContaining({ name: 'Khô bò' }));
+    expect(put).toHaveBeenLastCalledWith('/menu/moi/image', { data: 'AAAA' });
+
+    put.mockClear();
+    await press('Sửa');
+    picker.mockResolvedValue({ didCancel: true });
+    await press('Đổi ảnh');
+    await press('Lưu món');
+    expect(put).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    await press('Sửa');
+    await press('Bỏ ảnh');
+    await press('Lưu món');
+    expect(del).toHaveBeenCalledWith('/menu/m1/image');
   });
   test('giao dịch: hoàn tiền cần lý do và mật khẩu; lỗi hiện trong bảng, không mất dữ liệu; đã hoàn hết thì không còn nút', async () => {
     const p = { id: 'p1', kind: 'final', amount: 300000, refunded: 100000, method: 'cash', ref: 'PAY-1', created_at: '2026-03-10T10:00:00Z', room_code: 'S01', customer_name: 'Lan' };

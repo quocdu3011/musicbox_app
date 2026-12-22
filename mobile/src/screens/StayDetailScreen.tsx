@@ -181,6 +181,7 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
             <ListRow
               key={m.id}
               icon="utensils"
+              image={m.image ?? null}
               title={m.name}
               subtitle={out ? 'Hết hàng' : `${money(m.price)}${m.stock !== null ? ` · còn ${m.stock}` : ''}`}
               onPress={out ? undefined : () => act('items', { menu_item_id: m.id, qty: 1 }, `Đã thêm ${m.name}`)}

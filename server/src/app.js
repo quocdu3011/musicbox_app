@@ -11,7 +11,7 @@ import paymentRoutes from './routes/payments.js';
 import shiftRoutes from './routes/shifts.js';
 import reportRoutes from './routes/reports.js';
 import auditRoutes from './routes/audit.js';
-import menuRoutes from './routes/menu.js';
+import menuRoutes, { menuImage } from './routes/menu.js';
 import notificationRoutes from './routes/notifications.js';
 import expenseRoutes from './routes/expenses.js';
 import promoRoutes from './routes/promos.js';
@@ -32,14 +32,18 @@ export function createApp(db) {
     if (req.path.startsWith('/auth')) res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use(express.json({ limit: '100kb' }));
 
   const auth = authenticate(db);
   const staff = requireRole('staff', 'manager');
   const manager = requireRole('manager');
 
+  // Riêng ảnh món được gửi tới 1 MB, và chỉ đọc nội dung sau khi đã xác thực quản lý.
+  app.put('/menu/:id/image', auth, manager, express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '100kb' }));
+
   app.get('/health', (_req, res) => res.json({ ok: true }));
 
+  app.get('/menu-images/:id', menuImage(db));
   app.use('/auth', authRoutes(db));
   app.use('/rooms', auth, roomRoutes(db));
   app.use('/bookings', auth, bookingRoutes(db));
@@ -64,6 +68,7 @@ export function createApp(db) {
       return res.status(err.status).json({ error: err.message, details: err.details });
     }
     if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON không hợp lệ' });
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Dữ liệu gửi lên quá lớn' });
     console.error(err);
     res.status(500).json({ error: 'Lỗi máy chủ' });
   });

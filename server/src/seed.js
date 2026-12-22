@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { hashPassword } from './auth.js';
@@ -10,14 +11,25 @@ export const DEMO = {
   customer: { email: 'khach@musicbox.test', password: 'Khach@1234' },
 };
 
-// [tên, nhóm, giá bán, giá vốn, tồn kho]
+// [tên, nhóm, giá bán, giá vốn, tồn kho, ảnh trong assets/menu]
 export const MENU = [
-  ['Bia Tiger (lon)', 'drink', 25000, 15000, 200],
-  ['Nước suối', 'drink', 10000, 4000, 200],
-  ['Nước ngọt', 'drink', 15000, 8000, 200],
-  ['Snack', 'food', 20000, 9000, 100],
-  ['Trái cây dĩa', 'food', 90000, 40000, null],
+  ['Bia Tiger (lon)', 'drink', 25000, 15000, 200, 'bia-tiger.jpg'],
+  ['Nước suối', 'drink', 10000, 4000, 200, 'nuoc-suoi.jpg'],
+  ['Nước ngọt', 'drink', 15000, 8000, 200, 'nuoc-ngot.jpg'],
+  ['Snack', 'food', 20000, 9000, 100, 'snack.jpg'],
+  ['Trái cây dĩa', 'food', 90000, 40000, null, 'trai-cay.jpg'],
 ];
+
+/** Gắn ảnh mẫu cho món mẫu (nhận theo tên) chưa có ảnh; trả về số món được gắn. */
+export function addSampleImages(db) {
+  let n = 0;
+  for (const [name, , , , , file] of MENU) {
+    n += db
+      .prepare("INSERT OR IGNORE INTO menu_images (item_id, mime, data, updated_at) SELECT id, 'image/jpeg', ?, ? FROM menu_items WHERE name = ?")
+      .run(readFileSync(new URL(`../assets/menu/${file}`, import.meta.url)), nowIso(), name).changes;
+  }
+  return n;
+}
 
 export function seed(db) {
   if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0) return false;
@@ -55,6 +67,7 @@ export function seed(db) {
   for (const [name, category, price, cost, stock] of MENU) {
     db.prepare('INSERT INTO menu_items (id, name, category, price, cost, stock, active) VALUES (?,?,?,?,?,?,1)').run(uuid(), name, category, price, cost, stock);
   }
+  addSampleImages(db);
   return true;
 }
 

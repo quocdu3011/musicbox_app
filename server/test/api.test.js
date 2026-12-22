@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, ensureColumn } from '../src/db.js';
 import { createApp } from '../src/app.js';
-import { seed, DEMO } from '../src/seed.js';
+import { addSampleImages, seed, DEMO } from '../src/seed.js';
 import { computeAmount } from '../src/pricing.js';
 import { sha256 } from '../src/auth.js';
 import { expireBookings, notify, sendReminders } from '../src/services.js';
@@ -817,7 +817,7 @@ async function isolatedApp() {
     return { status: res.status, body: json };
   };
   const tk = async (c) => (await call('POST', '/auth/login', { body: c })).body.access_token;
-  return { db: d, call, close: () => srv.close(), manager: await tk(DEMO.manager), staff: await tk(DEMO.staff) };
+  return { db: d, url, call, close: () => srv.close(), manager: await tk(DEMO.manager), staff: await tk(DEMO.staff) };
 }
 
 test('báo cáo lãi lỗ: doanh thu − chi phí − giá vốn, theo ngày VN, bỏ chi phí đã hủy', async (t) => {
@@ -1360,4 +1360,32 @@ test('dữ liệu lịch sử giả: tiền khớp nhau, không chồng giờ ph
   assert.equal(n(`SELECT COUNT(*) FROM stays a JOIN stays b ON a.room_id = b.room_id AND a.id < b.id AND a.checkin_at < b.checkout_at AND a.checkout_at > b.checkin_at`), 0);
   const days = A.db.prepare("SELECT SUM(cash_expected) AS s FROM shifts").get().s;
   assert.equal(days, n("SELECT SUM(amount) FROM payments WHERE method = 'cash' AND created_at < '2026-06-29T17:00:00.000Z'"));
+});
+
+test('ảnh món: tải lên, xem công khai, đổi đường dẫn khi thay, chặn tệp lạ, quá lớn và sai quyền', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call } = A;
+  const list = async () => (await call('GET', '/menu', { token: A.staff })).body.items;
+  const before = (await list()).find((x) => x.name === 'Snack');
+  assert.match(before.image, /^\/menu-images\/.+\?v=\d+$/); // món mẫu có ảnh sẵn
+  const jpg = Buffer.concat([Buffer.from('ffd8ff', 'hex'), Buffer.alloc(300_000, 7)]); // lớn hơn giới hạn 100kb chung
+  const set = (id, data, token = A.manager) => call('PUT', `/menu/${id}/image`, { token, body: { data } });
+  assert.equal((await set(before.id, jpg.toString('base64'))).status, 200);
+  const after = (await list()).find((x) => x.name === 'Snack');
+  assert.notEqual(after.image, before.image);
+  const res = await fetch(A.url + after.image); // không cần đăng nhập
+  assert.equal(res.headers.get('content-type'), 'image/jpeg');
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), jpg);
+
+  assert.equal((await set(before.id, Buffer.from('<svg onload=alert(1)>').toString('base64'))).status, 400);
+  assert.equal((await set(before.id, 'x'.repeat(1_100_000))).status, 413);
+  assert.equal((await set('khong-co', jpg.toString('base64'))).status, 404);
+  assert.equal((await set(before.id, 'AAAA', A.staff)).status, 403);
+  assert.equal((await call('PUT', `/menu/${before.id}/image`, { body: { data: 'AAAA' } })).status, 401);
+  assert.equal((await call('DELETE', `/menu/${before.id}/image`, { token: A.staff })).status, 403);
+  assert.equal((await call('DELETE', `/menu/${before.id}/image`, { token: A.manager })).status, 200);
+  assert.equal((await list()).find((x) => x.name === 'Snack').image, null);
+  assert.equal((await fetch(A.url + after.image)).status, 404);
+  assert.equal(addSampleImages(A.db), 1); // chỉ gắn lại cho món đang thiếu ảnh
 });
