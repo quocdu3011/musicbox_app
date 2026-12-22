@@ -3,13 +3,14 @@ import { Alert, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation';
-import type { Booking, Payment, Stay } from '../types';
+import type { Booking, Payment, Room, Stay } from '../types';
 import { get, post } from '../api';
 import { useAuth } from '../AuthContext';
 import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, LoadMore, SkeletonCards, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
 import { BOOKING_STATUS, KIND_LABEL, METHOD_LABEL, fmtDateTime, fmtRange, money } from '../format';
 import { Icon } from '../icons';
 import { space, statusColorOf, useTheme } from '../theme';
+import { Filter } from './manager/shared';
 
 const FILTERS: { key: string; label: string }[] = [
   { key: '', label: 'Tất cả' },
@@ -24,11 +25,16 @@ export function BookingsScreen() {
   const nav = useNavigation<any>();
   const { user } = useAuth();
   const [status, setStatus] = useState('');
-  const { items, loading, loadingMore, error, reload, more, hasMore } = usePaged<Booking>(`/bookings${status ? `?status=${status}` : ''}`, 'bookings');
+  const [roomId, setRoomId] = useState('');
   const isStaff = user?.role !== 'customer';
+  const rooms = useGet<{ rooms: Room[] }>(isStaff ? '/rooms' : null);
+  const query = [status && `status=${status}`, roomId && `room_id=${roomId}`].filter(Boolean).join('&');
+  const { items, loading, loadingMore, error: listError, reload, more, hasMore } = usePaged<Booking>(`/bookings${query && `?${query}`}`, 'bookings');
+  const error = listError ?? rooms.error;
+  const refresh = () => { reload(); rooms.reload(); };
   const { c } = useTheme();
   return (
-    <Screen onRefresh={reload} refreshing={loading}>
+    <Screen onRefresh={refresh} refreshing={loading}>
       {isStaff ? (
         <Button title="Đặt phòng hộ khách" icon="plus" onPress={() => nav.navigate('BookRoom', { forGuest: true })} />
       ) : (
@@ -39,9 +45,12 @@ export function BookingsScreen() {
           <Chip key={f.key} label={f.label} active={status === f.key} onPress={() => setStatus(f.key)} />
         ))}
       </Row>
-      {error ? <ErrorBox message={error} onRetry={reload} /> : null}
+      {rooms.data ? (
+        <Filter options={[{ key: '', label: 'Mọi phòng' }, ...rooms.data.rooms.map(r => ({ key: r.id, label: r.code }))]} value={roomId} onChange={setRoomId} />
+      ) : null}
+      {error ? <ErrorBox message={error} onRetry={refresh} /> : null}
       {loading && items.length === 0 ? <SkeletonCards count={3} /> : null}
-      {!loading && items.length === 0 ? <Empty icon="calendar-days" text="Chưa có đơn đặt phòng" /> : null}
+      {!loading && items.length === 0 ? <Empty icon="calendar-days" text={query ? 'Không có đơn nào khớp bộ lọc' : 'Chưa có đơn đặt phòng'} /> : null}
       {items.map(b => (
         <Card
           key={b.id}

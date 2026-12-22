@@ -56,7 +56,27 @@ afterEach(async () => {
 });
 
 describe('BookingsScreen', () => {
-  const list = (rows: unknown[], next: string | null = null) => jest.spyOn(api, 'get').mockResolvedValue({ bookings: rows, next_cursor: next } as never);
+  const rooms = [{ id: 'r1', code: 'M01' }, { id: 'r2', code: 'V01' }];
+  const list = (rows: unknown[], next: string | null = null) => jest.spyOn(api, 'get').mockImplementation((async (p: string) => (p === '/rooms' ? { rooms } : { bookings: rows, next_cursor: next })) as never);
+  test('nhân viên lọc theo phòng, kết hợp được với trạng thái; khách không có bộ lọc phòng', async () => {
+    mockRole = 'staff';
+    list([]);
+    await render(<BookingsScreen />);
+    const last = () => (api.get as jest.Mock).mock.calls.map(x => x[0] as string).filter(p => p.startsWith('/bookings')).at(-1);
+    await press('V01');
+    expect(last()).toBe('/bookings?room_id=r2&limit=30');
+    expect(texts()).toContain('Không có đơn nào khớp bộ lọc');
+    await press('Đã hủy');
+    expect(last()).toBe('/bookings?status=cancelled&room_id=r2&limit=30');
+    await press('Mọi phòng');
+    expect(last()).toBe('/bookings?status=cancelled&limit=30');
+    await act(async () => root.unmount());
+    mockRole = 'customer';
+    (api.get as jest.Mock).mockClear();
+    await render(<BookingsScreen />);
+    expect(btn('Mọi phòng')).toBeUndefined();
+    expect(api.get).not.toHaveBeenCalledWith('/rooms');
+  });
   test('khách: nút đặt phòng mới; thẻ đơn có nhãn đọc đủ và mở chi tiết', async () => {
     list([booking()]);
     await render(<BookingsScreen />);

@@ -1293,6 +1293,12 @@ test('khách hàng: chi tiêu, tìm không dấu, chi tiết; giao dịch lọc 
   const staffId = d.prepare("SELECT id FROM users WHERE role = 'staff'").get().id;
   assert.equal((await get(`/customers/${staffId}`)).status, 404); // không lộ tài khoản nhân viên qua đường này
 
+  const room = d.prepare("SELECT id FROM rooms WHERE code = 'S01'").get().id;
+  const other = d.prepare("SELECT id FROM rooms WHERE code = 'V01'").get().id;
+  const inRoom = async (id) => (await get(`/bookings?status=completed&room_id=${id}`)).body.bookings.map((x) => x.id);
+  assert.deepEqual(await inRoom(room), ['b-k2', 'b-k1']);
+  assert.deepEqual(await inRoom(other), []);
+
   const p = (q, token = A.manager) => call('GET', `/payments?${q}`, { token });
   const all = (await p('limit=1')).body;
   assert.deepEqual(all.summary, { count: 2, collected: 600000, refunded: 0 }); // tổng cả bộ lọc, không chỉ một trang
