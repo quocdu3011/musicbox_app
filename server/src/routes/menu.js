@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { notFound, uuid, parse } from '../errors.js';
+import { conflict, notFound, uuid, parse } from '../errors.js';
 import { audit } from '../audit.js';
 
 // Thực đơn đồ ăn/uống. Mount kèm requireRole('staff','manager'); chỉnh sửa chỉ quản lý.
@@ -37,6 +37,18 @@ export default function menuRoutes(db, { manager }) {
     );
     audit(db, req, 'menu.update', 'menu_item', cur.id, { before: { price: cur.price, cost: cur.cost, stock: cur.stock, active: !!cur.active }, change: b });
     res.json({ ok: true });
+  });
+
+  // Nhập thêm kho: cộng dồn, không ghi đè, để không mất phần vừa bán trong lúc quản lý đang nhập.
+  r.post('/:id/restock', manager, (req, res) => {
+    const b = parse(z.object({ qty: z.number().int().min(1).max(100000) }), req.body);
+    const cur = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(req.params.id);
+    if (!cur) throw notFound('Không tìm thấy món');
+    if (cur.stock === null) throw conflict('Món này không theo dõi tồn kho');
+    if (cur.stock + b.qty > 100000) throw conflict('Tồn kho tối đa 100000');
+    db.prepare('UPDATE menu_items SET stock = stock + ? WHERE id = ?').run(b.qty, cur.id);
+    audit(db, req, 'menu.restock', 'menu_item', cur.id, { name: cur.name, qty: b.qty, before: cur.stock });
+    res.json({ stock: cur.stock + b.qty });
   });
 
   return r;

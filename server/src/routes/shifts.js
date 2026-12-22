@@ -15,6 +15,7 @@ export default function shiftRoutes(db) {
     db
       .prepare(
         `SELECT COALESCE(SUM(CASE kind WHEN 'refund' THEN -amount ELSE amount END), 0) AS total,
+                COALESCE(SUM(CASE WHEN method != 'cash' THEN 0 WHEN kind = 'refund' THEN -amount ELSE amount END), 0) AS cash,
                 COUNT(*) AS count
          FROM payments WHERE created_by = ? AND created_at >= ? AND created_at <= ?`,
       )
@@ -82,12 +83,15 @@ export default function shiftRoutes(db) {
     const s = db.prepare("SELECT * FROM shifts WHERE user_id = ? AND status = 'open'").get(req.user.id);
     if (!s) throw conflict('Bạn chưa mở ca');
     const closed = nowIso();
-    db.prepare("UPDATE shifts SET status = 'closed', closed_at = ?, note = COALESCE(?, note) WHERE id = ?").run(closed, body.note ?? null, s.id);
     const sum = collected(req.user.id, s.opened_at, closed);
-    audit(db, req, 'shift.close', 'shift', s.id, { collected: sum.total, cash_counted: body.cash_counted ?? null });
+    const counted = body.cash_counted ?? null;
+    db.prepare("UPDATE shifts SET status = 'closed', closed_at = ?, note = COALESCE(?, note), cash_expected = ?, cash_counted = ? WHERE id = ?").run(
+      closed, body.note ?? null, sum.cash, counted, s.id,
+    );
+    audit(db, req, 'shift.close', 'shift', s.id, { collected: sum.total, cash_expected: sum.cash, cash_counted: counted });
     res.json({
       shift: db.prepare('SELECT * FROM shifts WHERE id = ?').get(s.id),
-      summary: { collected_total: sum.total, transactions: sum.count, cash_counted: body.cash_counted ?? null },
+      summary: { collected_total: sum.total, transactions: sum.count, cash_expected: sum.cash, cash_counted: counted },
     });
   });
 

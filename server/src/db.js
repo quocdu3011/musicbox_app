@@ -229,6 +229,9 @@ export function openDb(file = process.env.DB_FILE || 'musicbox.db') {
   ensureColumn(db, 'stays', 'discount', 'INTEGER NOT NULL DEFAULT 0'); // giảm giá khi check-out; total_amount là số phải trả sau giảm
   ensureColumn(db, 'stays', 'promo_code', 'TEXT');
   ensureColumn(db, 'stays', 'points_used', 'INTEGER NOT NULL DEFAULT 0'); // điểm đã đổi; phần giảm của điểm nằm trong discount
+  // Đối soát tiền mặt cuối ca. NULL = ca chưa đóng, chưa đếm, hoặc đóng trước khi có hai cột này.
+  ensureColumn(db, 'shifts', 'cash_expected', 'INTEGER');
+  ensureColumn(db, 'shifts', 'cash_counted', 'INTEGER');
   return db;
 }
 

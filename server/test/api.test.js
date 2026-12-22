@@ -1180,3 +1180,163 @@ test('phân trang con trỏ: không sót/trùng khi trùng mốc thời gian, đ
   const leak = (await call('GET', `/payments?limit=100&before=${encodeURIComponent(mgrFirst.next_cursor)}`, { token: cust.access_token })).body.payments;
   assert.ok(leak.every((p) => p.id.startsWith('pay-c-')));
 });
+
+// Ghi thẳng một phiên đã xong (kèm giao dịch) để kiểm báo cáo với số liệu và mốc giờ xác định.
+function insertStay(d, { id, room = 'S01', user = null, start, end, total, method = 'cash', items = [], deposit = 0, paid = 1 }) {
+  const roomId = d.prepare('SELECT id FROM rooms WHERE code = ?').get(room).id;
+  d.prepare("INSERT INTO bookings (id, user_id, guest_name, room_id, start_at, end_at, guests, status, total_estimate, deposit, created_at) VALUES (?,?,?,?,?,?,2,'completed',?,?,?)")
+    .run(`b-${id}`, user, user ? null : 'Khách lẻ', roomId, start, end, total, deposit, start);
+  d.prepare("INSERT INTO stays (id, booking_id, room_id, checkin_at, checkout_at, status, total_amount, amount_due, refund_due, paid) VALUES (?,?,?,?,?,'completed',?,?,0,?)")
+    .run(id, `b-${id}`, roomId, start, end, total, total, paid);
+  for (const [i, [name, price, cost, qty]] of items.entries()) {
+    const m = d.prepare('SELECT id FROM menu_items WHERE name = ?').get(name).id;
+    d.prepare('INSERT INTO stay_items (id, stay_id, menu_item_id, name, unit_price, unit_cost, qty, created_at) VALUES (?,?,?,?,?,?,?,?)').run(`i-${id}-${i}`, id, m, name, price, cost, qty, start);
+  }
+  if (paid) {
+    d.prepare("INSERT INTO payments (id, booking_id, stay_id, user_id, kind, amount, method, status, ref, created_at) VALUES (?,?,?,?,'final',?,?,'paid',?,?)")
+      .run(`p-${id}`, `b-${id}`, id, user, total, method, `REF-${id}`, end);
+  }
+}
+
+test('tổng quan: chỉ số, kỳ trước, chuỗi ngày đủ ngày trống, cơ cấu và giờ đông khách', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const get = (p) => call('GET', p, { token: A.manager });
+  // kỳ này 10-12/03/2026 (10/03 là thứ Ba); kỳ trước 07-09/03
+  insertStay(d, { id: 'a', start: '2026-03-10T12:00:00.000Z', end: '2026-03-10T14:00:00.000Z', total: 400000, items: [['Nước suối', 10000, 4000, 5]], deposit: 100000 });
+  insertStay(d, { id: 'b', start: '2026-03-12T12:00:00.000Z', end: '2026-03-12T13:00:00.000Z', total: 200000, method: 'transfer' });
+  insertStay(d, { id: 'old', start: '2026-03-08T12:00:00.000Z', end: '2026-03-08T13:00:00.000Z', total: 300000 });
+  const roomId = d.prepare("SELECT id FROM rooms WHERE code = 'M01'").get().id;
+  d.prepare("INSERT INTO bookings (id, guest_name, room_id, start_at, end_at, status, total_estimate, deposit, created_at) VALUES ('x', 'Hủy', ?, '2026-03-11T10:00:00.000Z', '2026-03-11T11:00:00.000Z', 'cancelled', 100000, 30000, '2026-03-10T10:00:00.000Z')").run(roomId);
+  d.prepare("INSERT INTO expenses (id, spent_on, category, amount, created_at) VALUES ('e1', '2026-03-11', 'rent', 50000, '2026-03-11T00:00:00.000Z'), ('e2', '2026-03-09', 'rent', 10000, '2026-03-09T00:00:00.000Z')").run();
+
+  const o = (await get('/reports/overview?from=2026-03-10&to=2026-03-12')).body;
+  const { occupancy_rate, ...cur } = o.current;
+  assert.deepEqual(cur, { revenue: 600000, expenses: 50000, cogs: 20000, profit: 530000, stays: 2, avg_bill: 300000, bookings: 2, cancelled: 1, cancel_rate: 0.5 });
+  assert.ok(Math.abs(occupancy_rate - 3 / (8 * 3 * 16)) < 1e-6); // 3 giờ hát / (8 phòng × 3 ngày × 16 giờ)
+  assert.equal(o.previous.revenue, 300000);
+  assert.equal(o.previous.profit, 290000);
+  assert.deepEqual(o.series.map((x) => [x.period, x.revenue, x.profit]), [['2026-03-10', 400000, 380000], ['2026-03-11', 0, -50000], ['2026-03-12', 200000, 200000]]);
+  assert.deepEqual(o.methods, [{ key: 'cash', amount: 400000 }, { key: 'transfer', amount: 200000 }]);
+  assert.deepEqual(o.expenses, [{ key: 'rent', amount: 50000 }]);
+  assert.deepEqual(o.busy, [{ dow: 2, hour: 19, n: 1 }, { dow: 4, hour: 19, n: 1 }]); // 12:00 UTC = 19:00 VN
+  // tổng của chuỗi phải khớp chỉ số và khớp báo cáo lãi lỗ cũ
+  assert.equal(o.series.reduce((a, x) => a + x.profit, 0), o.current.profit);
+  assert.equal((await get('/reports/profit?from=2026-03-10&to=2026-03-12')).body.totals.profit, o.current.profit);
+
+  const one = (await get('/reports/overview?from=2026-03-10&to=2026-03-10')).body;
+  assert.equal(one.group, 'hour');
+  assert.equal(one.series.length, 24);
+  assert.equal(one.series[21].revenue, 400000);
+
+  for (const bad of ['from=2026-03-12&to=2026-03-10', 'from=2026-02-30&to=2026-03-10', 'from=2020-01-01&to=2026-01-01', '']) {
+    assert.equal((await get(`/reports/overview?${bad}`)).status, 400, bad);
+  }
+});
+
+test('tổng quan kỳ chưa kết thúc: kỳ trước chỉ tính đến cùng thời điểm', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const now = Date.now();
+  const pay = (id, ms) => A.db.prepare("INSERT INTO payments (id, kind, amount, method, created_at) VALUES (?, 'deposit', 1000, 'cash', ?)").run(id, new Date(ms).toISOString());
+  const today = new Date(now + 7 * 3600000).toISOString().slice(0, 10);
+  const vnMidnight = Date.parse(`${today}T00:00:00+07:00`);
+  pay('truoc', vnMidnight - 86400000); // 00:00 hôm qua: luôn nằm trong phần so sánh
+  const later = now - 86400000 + 5 * 60000;
+  if (later < vnMidnight) pay('sau', later); // hôm qua, muộn hơn giờ hiện tại 5 phút: phải bị loại
+  const o = (await A.call('GET', `/reports/overview?from=${today}&to=${today}`, { token: A.manager })).body;
+  assert.equal(o.previous.revenue, 1000);
+});
+
+test('việc cần xử lý: sắp hết hàng, quá giờ, chưa thu tiền, chờ cọc', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  d.prepare("UPDATE menu_items SET stock = 3 WHERE name = 'Snack'").run();
+  d.prepare("UPDATE menu_items SET stock = 0, active = 0 WHERE name = 'Nước suối'").run(); // ngừng bán thì không nhắc
+  insertStay(d, { id: 'no', start: '2026-03-10T12:00:00.000Z', end: '2026-03-10T14:00:00.000Z', total: 400000, paid: 0 });
+  const room = d.prepare("SELECT id FROM rooms WHERE code = 'V01'").get().id;
+  const { stay } = (await call('POST', '/stays/walk-in', { token: A.staff, body: { room_id: room, guest_name: 'Quá giờ', planned_minutes: 60 } })).body;
+  const before = (await call('GET', '/reports/attention', { token: A.manager })).body;
+  assert.equal(before.overdue_stays.length, 0);
+  d.prepare('UPDATE bookings SET end_at = ? WHERE id = ?').run(inMinutes(-5), stay.booking_id);
+  d.prepare("INSERT INTO bookings (id, guest_name, room_id, start_at, end_at, status, total_estimate, deposit, created_at) VALUES ('pd', 'Chờ', ?, ?, ?, 'pending', 100000, 30000, ?)").run(room, inMinutes(300), inMinutes(400), inMinutes(0));
+  const a = (await call('GET', '/reports/attention', { token: A.manager })).body;
+  assert.deepEqual(a.low_stock.map((x) => [x.name, x.stock]), [['Snack', 3]]);
+  assert.deepEqual(a.overdue_stays.map((x) => [x.id, x.customer_name]), [[stay.id, 'Quá giờ']]);
+  assert.deepEqual(a.unpaid_stays.map((x) => [x.id, x.amount_due]), [['no', 400000]]);
+  assert.deepEqual(a.pending_bookings.map((x) => x.id), ['pd']);
+});
+
+test('khách hàng: chi tiêu, tìm không dấu, chi tiết; giao dịch lọc và tổng theo bộ lọc', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const get = (p) => call('GET', p, { token: A.manager });
+  const cust = d.prepare("SELECT id FROM users WHERE role = 'customer'").get().id;
+  await call('POST', '/auth/register', { body: { full_name: 'Đặng Quốc Bảo', email: 'bao@musicbox.test', phone: '0912345678', password: 'Matkhau123' } });
+  insertStay(d, { id: 'k1', user: cust, start: '2026-03-10T12:00:00.000Z', end: '2026-03-10T14:00:00.000Z', total: 400000 });
+  insertStay(d, { id: 'k2', user: cust, start: '2026-03-11T16:30:00.000Z', end: '2026-03-11T17:30:00.000Z', total: 200000, method: 'transfer' }); // thu lúc 00:30 ngày 12 giờ VN
+
+  const list = (await get('/customers')).body;
+  assert.equal(list.total, 2);
+  assert.deepEqual([list.customers[0].id, list.customers[0].spent, list.customers[0].visits, list.customers[0].last_visit], [cust, 600000, 2, '2026-03-11T16:30:00.000Z']);
+  assert.ok(!('password_hash' in list.customers[0]));
+  for (const q of ['dang quoc', 'ĐẶNG', '0912345', 'bao@']) {
+    assert.deepEqual((await get(`/customers?q=${encodeURIComponent(q)}`)).body.customers.map((x) => x.full_name), ['Đặng Quốc Bảo'], q);
+  }
+  const one = (await get(`/customers/${cust}`)).body;
+  assert.equal(one.customer.spent, 600000);
+  assert.deepEqual(one.bookings.map((x) => x.total_amount), [200000, 400000]);
+  const staffId = d.prepare("SELECT id FROM users WHERE role = 'staff'").get().id;
+  assert.equal((await get(`/customers/${staffId}`)).status, 404); // không lộ tài khoản nhân viên qua đường này
+
+  const p = (q, token = A.manager) => call('GET', `/payments?${q}`, { token });
+  const all = (await p('limit=1')).body;
+  assert.deepEqual(all.summary, { count: 2, collected: 600000, refunded: 0 }); // tổng cả bộ lọc, không chỉ một trang
+  assert.deepEqual([all.payments[0].room_code, all.payments[0].customer_name, all.payments[0].refunded], ['S01', 'Lê Khách Hàng', 0]);
+  assert.deepEqual((await p('method=transfer')).body.payments.map((x) => x.id), ['p-k2']);
+  assert.deepEqual((await p('from=2026-03-12&to=2026-03-12')).body.payments.map((x) => x.id), ['p-k2']);
+  assert.equal((await p('kind=refund')).body.summary.count, 0);
+  assert.equal((await p('method=bitcoin')).status, 400);
+  assert.equal((await p('', A.staff)).body.summary, undefined);
+  assert.equal((await call('POST', '/payments/p-k1/refund', { token: A.manager, body: { reason: 'Hoàn thử', password: DEMO.manager.password } })).status, 201);
+  assert.equal((await p('kind=final&method=cash')).body.payments[0].refunded, 400000);
+
+  // khách và nhân viên không vào được các API quản lý mới
+  const customer = (await call('POST', '/auth/login', { body: DEMO.customer })).body.access_token;
+  for (const path of ['/customers', `/customers/${cust}`, '/reports/overview?from=2026-03-10&to=2026-03-10', '/reports/attention']) {
+    assert.equal((await call('GET', path, { token: A.staff })).status, 403, path);
+    assert.equal((await call('GET', path, { token: customer })).status, 403, path);
+    assert.equal((await call('GET', path)).status, 401, path);
+  }
+});
+
+test('đối soát ca chỉ tính tiền mặt; nhập kho cộng dồn; nhật ký lọc theo nhóm', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  await call('POST', '/shifts/open', { token: A.staff });
+  const staffId = d.prepare("SELECT id FROM users WHERE role = 'staff'").get().id;
+  const now = new Date().toISOString();
+  for (const [id, kind, amount, method] of [['1', 'final', 500000, 'cash'], ['2', 'refund', 50000, 'cash'], ['3', 'final', 900000, 'transfer']]) {
+    d.prepare('INSERT INTO payments (id, kind, amount, method, created_by, created_at) VALUES (?,?,?,?,?,?)').run(id, kind, amount, method, staffId, now);
+  }
+  const closed = (await call('POST', '/shifts/close', { token: A.staff, body: { cash_counted: 440000 } })).body;
+  assert.deepEqual(closed.summary, { collected_total: 1350000, transactions: 3, cash_expected: 450000, cash_counted: 440000 });
+  const row = (await call('GET', '/shifts', { token: A.manager })).body.shifts[0];
+  assert.deepEqual([row.cash_expected, row.cash_counted], [450000, 440000]);
+
+  const menu = (await call('GET', '/menu', { token: A.manager })).body.items;
+  const snack = menu.find((x) => x.name === 'Snack');
+  const restock = (id, qty, token = A.manager) => call('POST', `/menu/${id}/restock`, { token, body: { qty } });
+  assert.equal((await restock(snack.id, 20)).body.stock, snack.stock + 20);
+  assert.equal((await restock(snack.id, 20, A.staff)).status, 403);
+  assert.equal((await restock(snack.id, 0)).status, 400);
+  assert.equal((await restock(snack.id, 100000)).status, 409);
+  assert.equal((await restock(menu.find((x) => x.stock === null).id, 5)).status, 409);
+
+  const logs = (await call('GET', '/audit?group=menu', { token: A.manager })).body.logs;
+  assert.deepEqual(logs.map((x) => x.action), ['menu.restock']);
+});

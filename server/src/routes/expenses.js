@@ -2,12 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { conflict, notFound, uuid, nowIso, parse } from '../errors.js';
 import { audit } from '../audit.js';
-
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => {
-  const [y, m, d] = s.split('-').map(Number);
-  const t = new Date(Date.UTC(y, m - 1, d));
-  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
-}, 'Ngày không tồn tại');
+import { day } from '../dates.js';
 
 // Chi phí vận hành (thuê mặt bằng, lương, điện nước...). Mount kèm requireRole('manager') ở app.js.
 export default function expenseRoutes(db) {
