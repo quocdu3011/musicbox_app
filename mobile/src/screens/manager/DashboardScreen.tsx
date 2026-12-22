@@ -119,7 +119,7 @@ export function DashboardScreen() {
           <T muted variant="caption">{o.days === 1 ? 'So với cùng giờ hôm qua' : `So với ${o.days} ngày liền trước, tính đến cùng thời điểm`}</T>
           <Row style={{ ...tiles, marginTop: space.sm }}>
             <Stat label="Doanh thu thực thu" value={money(k.revenue)} now={k.revenue} before={p.revenue} />
-            <Stat label={k.profit >= 0 ? 'Lãi' : 'Lỗ'} value={money(Math.abs(k.profit))} now={k.profit} before={p.profit} />
+            <Stat label="Lãi / lỗ" value={money(k.profit)} now={k.profit} before={p.profit} />
             <Stat label="Lượt hát" value={String(k.stays)} now={k.stays} before={p.stays} />
             <Stat label="Hóa đơn trung bình" value={money(k.avg_bill)} now={k.avg_bill} before={p.avg_bill} />
             <Stat label="Công suất phòng" value={percent(k.occupancy_rate)} now={k.occupancy_rate} before={p.occupancy_rate} points />
