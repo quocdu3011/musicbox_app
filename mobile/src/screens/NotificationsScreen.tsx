@@ -25,7 +25,7 @@ export function NotificationsScreen() {
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
       {unread > 0 ? <Button title={`Đánh dấu đã đọc tất cả (${unread})`} variant="secondary" loading={busy} onPress={() => run(() => markRead('all'))} /> : null}
       {loading && items.length === 0 ? <SkeletonCards count={3} /> : null}
-      {!loading && items.length === 0 ? <Empty icon="bell" text="Chưa có thông báo nào." /> : null}
+      {!loading && !error && items.length === 0 ? <Empty icon="bell" text="Chưa có thông báo nào." /> : null}
       {items.map(n => (
         <Card
           key={n.id}

@@ -51,7 +51,7 @@ export function BookingsScreen() {
       ) : null}
       {error ? <ErrorBox message={error} onRetry={refresh} /> : null}
       {loading && items.length === 0 ? <SkeletonCards count={3} /> : null}
-      {!loading && items.length === 0 ? <Empty icon="calendar-days" text={query ? 'Không có đơn nào khớp bộ lọc' : 'Chưa có đơn đặt phòng'} /> : null}
+      {!loading && !error && items.length === 0 ? <Empty icon="calendar-days" text={query ? 'Không có đơn nào khớp bộ lọc' : 'Chưa có đơn đặt phòng'} /> : null}
       {items.map(b => (
         <Card
           key={b.id}
@@ -242,7 +242,7 @@ export function PaymentsScreen() {
     <Screen onRefresh={reload} refreshing={loading}>
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
       {loading && items.length === 0 ? <SkeletonCards count={3} /> : null}
-      {!loading && items.length === 0 ? <Empty icon="credit-card" text="Chưa có giao dịch" /> : null}
+      {!loading && !error && items.length === 0 ? <Empty icon="credit-card" text="Chưa có giao dịch" /> : null}
       {items.map(p => (
         <Card key={p.id}>
           <Row style={{ justifyContent: 'space-between' }}>

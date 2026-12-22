@@ -7,6 +7,9 @@
   "scripts": {
     "start": "node src/index.js",
     "seed": "node src/seed.js",
+    "demo:certs": "node scripts/demo-certs.js",
+    "demo:https": "node scripts/demo-https.js",
+    "demo:https:fake": "node scripts/demo-https.js --fake",
     "demo:security": "node scripts/security-demo.js",
     "demo:images": "node scripts/demo-images.js",
     "demo:history": "node scripts/demo-history.js",

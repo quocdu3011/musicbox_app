@@ -57,7 +57,17 @@ react {
 /**
  * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
  */
-def enableProguardInReleaseBuilds = false
+def enableProguardInReleaseBuilds = true
+
+// Khóa ký bản phát hành và cấu hình bản demo nằm trong tệp riêng, không commit (xem mobile/PINNING.md).
+def loadProps = { name ->
+    def p = new Properties()
+    def f = rootProject.file(name)
+    if (f.exists()) { f.withInputStream { p.load(it) } }
+    return p
+}
+def keystoreProps = loadProps('keystore.properties')
+def demoProps = loadProps('demo.properties')
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -98,18 +108,48 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (keystoreProps.storeFile) {
+                storeFile rootProject.file(keystoreProps.storeFile)
+                storePassword keystoreProps.storePassword
+                keyAlias keystoreProps.keyAlias
+                keyPassword keystoreProps.keyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Không lùi về khóa debug: khóa đó công khai nên ai cũng ký được app giả trùng chữ ký.
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
+        // Giống hệt release, chỉ khác: tin CA tự tạo (src/demo) và ghim khóa của bộ chứng chỉ demo.
+        demo {
+            initWith release
+            matchingFallbacks = ['release']
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
+            buildConfigField "String", "PIN_HOST", "\"${demoProps.pinHost ?: ''}\""
+            buildConfigField "String", "PINS", "\"${demoProps.pins ?: ''}\""
+        }
+    }
+}
+
+// Lời nhắc viết không dấu vì cửa sổ lệnh Windows hay làm vỡ chữ có dấu.
+// Dừng sớm với lời nhắc rõ ràng thay vì tạo ra bản cài chưa ký hoặc chưa ghim khóa.
+gradle.taskGraph.whenReady { graph ->
+    def packaging = { type -> graph.allTasks.any { it.project == project && it.name == "package${type}" } }
+    if ((packaging('Release') || packaging('Demo')) && !keystoreProps.storeFile) {
+        throw new GradleException('Thieu android/keystore.properties (khoa ky). Xem mobile/PINNING.md.')
+    }
+    if (packaging('Demo') && !demoProps.pins) {
+        throw new GradleException('Chua co chung chi demo. Chay trong server/: npm run demo:certs')
+    }
+    if (packaging('Release') && !project.findProperty('musicboxPins')) {
+        throw new GradleException('Ban release phai ghim khoa server: dat musicboxPinHost va musicboxPins. Xem mobile/PINNING.md.')
     }
 }
 

@@ -41,7 +41,7 @@ export function PaymentsTab() {
       <H>Danh sách giao dịch</H>
       {list.error ? <ErrorBox message={list.error} onRetry={reload} /> : null}
       {list.loading && list.items.length === 0 ? <SkeletonCards /> : null}
-      {!list.loading && list.items.length === 0 ? <Empty icon="credit-card" text="Không có giao dịch khớp bộ lọc" /> : null}
+      {!list.loading && !list.error && list.items.length === 0 ? <Empty icon="credit-card" text="Không có giao dịch khớp bộ lọc" /> : null}
       {list.items.map(p => (
         <Card key={p.id}>
           <Row style={between}>

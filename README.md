@@ -68,6 +68,17 @@ Tài khoản demo (chỉ dùng khi phát triển):
 - Thanh toán chạy ở chế độ **sandbox** (không có tiền thật).
 - Giờ địa phương cố định UTC+7; mọi thời gian lưu dạng ISO UTC.
 
+## Kiểm thử bảo mật
+
+```powershell
+cd server
+npm run demo:security                 # 31 ca hợp lệ và vi phạm qua HTTP thật, trên cơ sở dữ liệu tạm
+npm run demo:security -- --step       # dừng sau mỗi nhóm, dùng khi thuyết trình
+npm run demo:security -- --md kq.md   # ghi bảng kết quả để đưa vào báo cáo
+```
+
+HTTPS và ghim chứng chỉ được demo trên app: xem [mobile/PINNING.md](mobile/PINNING.md).
+
 ## Ghi chú về baseline
 
 Đã có ngay từ đầu: băm mật khẩu scrypt, truy vấn tham số hóa, validate đầu vào bằng zod, UUID cho khóa chính,
@@ -76,12 +87,12 @@ RBAC ở server, kiểm tra sở hữu đơn đặt phòng, giá tính ở serve
 Đã bổ sung sau baseline: khóa tài khoản 15 phút sau 5 lần sai, giới hạn 20 lần thất bại/15 phút theo IP (đăng nhập sai và dò email khi đăng ký),
 xoay vòng refresh token (dùng lại token cũ sẽ thu hồi mọi phiên), chặn hoàn tiền hai lần, CORS tắt mặc định.
 
-Biến môi trường: `JWT_SECRET` (bắt buộc khi `NODE_ENV=production`), `CORS_ORIGINS` (danh sách origin, phân tách bằng dấu phẩy),
+Biến môi trường: `JWT_SECRET` (bắt buộc khi `NODE_ENV=production`, từ 32 ký tự; khi phát triển mà không đặt thì mỗi lần chạy dùng một khóa ngẫu nhiên), `CORS_ORIGINS` (danh sách origin, phân tách bằng dấu phẩy),
 `TRUST_PROXY` (chỉ đặt khi chạy sau reverse proxy, để `req.ip` đúng), `DB_FILE`, `PORT`.
 
 Cũng đã có: tự hủy đơn chờ cọc quá 15 phút và đơn no-show (quá giờ 30 phút, mất cọc); nhập lại mật khẩu cho hoàn tiền, tạo/khóa tài khoản, đổi vai trò, ép hoàn cọc;
 phiên đăng nhập trên máy lưu trong Android Keystore; HTTPS bắt buộc ở production (`TLS_KEY` + `TLS_CERT`, hoặc `TRUST_PROXY` khi sau reverse proxy);
-SSL pinning phía Android (cấu hình theo [mobile/PINNING.md](mobile/PINNING.md), mặc định tắt).
+SSL pinning phía Android bắt buộc ở bản demo và release, kèm khóa ký riêng và rối mã R8 (xem [mobile/PINNING.md](mobile/PINNING.md)).
 
 Giá ngày lễ (hệ số lớn nhất khi trùng giờ cao điểm/cuối tuần) và đệm dọn phòng 15 phút giữa hai ca (áp cho đặt phòng, gia hạn, đổi phòng, lịch phòng).
 Thông báo trong app (xác nhận cọc, hủy, hoàn tiền, hết giữ chỗ, no-show, nhắc lịch 60 phút trước giờ, điểm thân thiết).

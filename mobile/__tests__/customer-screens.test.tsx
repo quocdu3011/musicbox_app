@@ -107,6 +107,12 @@ describe('BookingsScreen', () => {
     expect(btn('Chờ cọc').props.accessibilityState).toEqual({ selected: true });
     expect(btn('Tất cả').props.accessibilityState).toEqual({ selected: false });
   });
+  test('mất kết nối: chỉ báo lỗi, không nói là chưa có đơn', async () => {
+    jest.spyOn(api, 'get').mockRejectedValue(new api.ApiError(0, 'Không kết nối được máy chủ'));
+    await render(<BookingsScreen />);
+    expect(texts()).toContain('Không kết nối được máy chủ');
+    expect(texts()).not.toContain('Chưa có đơn đặt phòng');
+  });
   test('còn trang sau thì có nút Tải thêm', async () => {
     list([booking()], 'CURSOR');
     await render(<BookingsScreen />);

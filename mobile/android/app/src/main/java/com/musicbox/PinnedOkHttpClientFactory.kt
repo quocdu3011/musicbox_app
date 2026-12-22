@@ -1,8 +1,13 @@
 package com.musicbox
 
+import android.util.Log
 import com.facebook.react.modules.network.OkHttpClientFactory
 import com.facebook.react.modules.network.OkHttpClientProvider
+import java.io.IOException
+import javax.net.ssl.SSLException
+import okhttp3.Call
 import okhttp3.CertificatePinner
+import okhttp3.EventListener
 import okhttp3.OkHttpClient
 
 /**
@@ -26,7 +31,7 @@ class PinnedOkHttpClientFactory(
     val builder = CertificatePinner.Builder()
     pinList.forEach { builder.add(host, it) }
     val pinner = builder.build()
-    return OkHttpClientProvider.createClientBuilder().certificatePinner(pinner).build()
+    return OkHttpClientProvider.createClientBuilder().certificatePinner(pinner).eventListener(TlsFailureLog).build()
   }
 
   companion object {
@@ -34,6 +39,15 @@ class PinnedOkHttpClientFactory(
       val pins = BuildConfig.PINS.split(',').map { it.trim() }.filter { it.isNotEmpty() }
       if (BuildConfig.PIN_HOST.isBlank() && pins.isEmpty()) return null
       return PinnedOkHttpClientFactory(BuildConfig.PIN_HOST, pins)
+    }
+  }
+}
+
+/** Ghi lý do TLS thất bại (sai khóa ghim, CA lạ, sai địa chỉ) ra logcat; giao diện chỉ báo chung là không kết nối được. */
+private object TlsFailureLog : EventListener() {
+  override fun callFailed(call: Call, ioe: IOException) {
+    if (ioe is SSLException) {
+      Log.w("MusicBoxTLS", "Từ chối ${call.request().url.host}: ${ioe.message}")
     }
   }
 }
