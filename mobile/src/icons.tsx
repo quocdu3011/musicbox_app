@@ -25,6 +25,8 @@ import Mic from 'lucide-react-native/icons/mic';
 import Minus from 'lucide-react-native/icons/minus';
 import Moon from 'lucide-react-native/icons/moon';
 import Music from 'lucide-react-native/icons/music';
+import Package from 'lucide-react-native/icons/package';
+import Pencil from 'lucide-react-native/icons/pencil';
 import Percent from 'lucide-react-native/icons/percent';
 import Plus from 'lucide-react-native/icons/plus';
 import Receipt from 'lucide-react-native/icons/receipt';
@@ -37,6 +39,7 @@ import SprayCan from 'lucide-react-native/icons/spray-can';
 import Star from 'lucide-react-native/icons/star';
 import Sun from 'lucide-react-native/icons/sun';
 import Tag from 'lucide-react-native/icons/tag';
+import TrendingDown from 'lucide-react-native/icons/trending-down';
 import TrendingUp from 'lucide-react-native/icons/trending-up';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import User from 'lucide-react-native/icons/user';
@@ -54,9 +57,9 @@ export const ICONS = {
   'calendar-days': CalendarDays, check: Check, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'circle-alert': CircleAlert,
   'circle-check': CircleCheck, 'clipboard-list': ClipboardList, clock: Clock, 'credit-card': CreditCard,
   'door-open': DoorOpen, eye: Eye, 'eye-off': EyeOff, gift: Gift, house: House, info: Info, dashboard: LayoutDashboard, 'log-out': LogOut,
-  mic: Mic, minus: Minus, moon: Moon, music: Music, percent: Percent, plus: Plus, receipt: Receipt,
+  mic: Mic, minus: Minus, moon: Moon, music: Music, package: Package, pencil: Pencil, percent: Percent, plus: Plus, receipt: Receipt,
   'scroll-text': ScrollText, search: Search, settings: Settings, smartphone: Smartphone, sparkles: Sparkles,
-  'spray-can': SprayCan, star: Star, sun: Sun, tag: Tag, 'trending-up': TrendingUp, 'triangle-alert': TriangleAlert,
+  'spray-can': SprayCan, star: Star, sun: Sun, tag: Tag, 'trending-down': TrendingDown, 'trending-up': TrendingUp, 'triangle-alert': TriangleAlert,
   user: User, users: Users, utensils: Utensils, wallet: Wallet, wrench: Wrench, x: X,
 } as const;
 

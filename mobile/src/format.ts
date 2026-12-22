@@ -135,6 +135,45 @@ export const EXPENSE_LABEL: Record<string, string> = {
   other: 'Khác',
 };
 
+export const CATEGORY_LABEL: Record<string, string> = { drink: 'Đồ uống', food: 'Đồ ăn', other: 'Khác' };
+
+/** Đối soát tiền mặt cuối ca: "Khớp", "Thiếu 10.000đ", "Thừa 5.000đ". */
+export function cashDiffText(expected: number, counted: number): string {
+  const diff = counted - expected;
+  return diff === 0 ? 'Khớp' : `${diff < 0 ? 'Thiếu' : 'Thừa'} ${money(Math.abs(diff))}`;
+}
+
+/** Số tiền rút gọn cho trục biểu đồ và ô hẹp: 1,2 tỷ · 3,5 tr · 850k. */
+export function compactMoney(n: number): string {
+  const units: [number, string][] = [[1e9, ' tỷ'], [1e6, ' tr'], [1e3, 'k']];
+  const abs = Math.abs(n);
+  for (const [size, unit] of units) {
+    if (abs >= size * 0.9995) { // 999.950 là "1 tr", không phải "1000k"
+      const digits = size === 1e3 ? 1 : 10;
+      return `${n < 0 ? '−' : ''}${String(Math.round((abs / size) * digits) / digits).replace('.', ',')}${unit}`;
+    }
+  }
+  return String(Math.round(n)).replace('-', '−');
+}
+
+export const percent = (ratio: number) => `${String(Math.round(ratio * 1000) / 10).replace('.', ',')}%`;
+
+export type PeriodKey = 'today' | '7d' | '30d' | 'month';
+export const PERIODS: { key: PeriodKey; label: string }[] = [
+  { key: 'today', label: 'Hôm nay' },
+  { key: '7d', label: '7 ngày' },
+  { key: '30d', label: '30 ngày' },
+  { key: 'month', label: 'Tháng này' },
+];
+/** Khoảng ngày (giờ VN, gồm cả hai đầu) của một kỳ báo cáo, kết thúc ở hôm nay. */
+export function periodRange(key: PeriodKey): { from: string; to: string } {
+  const to = isoDateVn(0);
+  return { from: key === 'month' ? `${to.slice(0, 8)}01` : isoDateVn(key === '7d' ? -6 : key === '30d' ? -29 : 0), to };
+}
+
+/** 'YYYY-MM-DD' → 'DD/MM'. */
+export const dayMonth = (ymd: string) => `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`;
+
 /** Điểm đổi ra tiền theo quy tắc của server (1 điểm = point_value_vnd đồng). */
 export const pointsToVnd = (points: number, pointValue = 100) => points * pointValue;
 

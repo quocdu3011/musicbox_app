@@ -12,7 +12,7 @@ import {
 } from '../ui';
 export { StayDetailScreen } from './StayDetailScreen';
 import { Icon, IconName } from '../icons';
-import { ROOM_STATUS, fmtDateTime, fmtRemaining, fmtTime, money, stayProgress } from '../format';
+import { cashDiffText, ROOM_STATUS, fmtDateTime, fmtRemaining, fmtTime, money, stayProgress } from '../format';
 import { space, statusColorOf, useTheme } from '../theme';
 
 const STATUS_ICON: Record<string, IconName> = { available: 'door-open', occupied: 'mic', cleaning: 'spray-can', maintenance: 'wrench' };
@@ -174,13 +174,15 @@ export function WalkInScreen({ route, navigation }: NativeStackScreenProps<RootS
   );
 }
 
+interface ShiftSummary { collected_total: number; transactions: number; cash_expected: number; cash_counted: number | null }
+
 export function ShiftScreen() {
   const { busy, run } = useAction();
   const { c } = useTheme();
   const { data, loading, error, reload } = useGet<{ shifts: Shift[] }>('/shifts');
   const [cash, setCash] = useState('');
   const open = data?.shifts.find(s => s.status === 'open');
-  const [summary, setSummary] = useState<{ collected_total: number; transactions: number; cash_counted: number | null } | null>(null);
+  const [summary, setSummary] = useState<ShiftSummary | null>(null);
   const cashNum = cash.trim() === '' ? null : Number(cash);
   const cashBad = cashNum !== null && (!Number.isInteger(cashNum) || cashNum < 0);
 
@@ -214,7 +216,7 @@ export function ShiftScreen() {
                 onPress={() =>
                   confirm('Đóng ca?', 'Hệ thống sẽ tổng kết số tiền bạn đã thu trong ca.', () =>
                     run(async () => {
-                      const r = await post<{ summary: { collected_total: number; transactions: number; cash_counted: number | null } }>('/shifts/close', {
+                      const r = await post<{ summary: ShiftSummary }>('/shifts/close', {
                         ...(cashNum !== null ? { cash_counted: cashNum } : {}),
                       });
                       setSummary(r.summary);
@@ -248,7 +250,13 @@ export function ShiftScreen() {
           <H>Tổng kết ca vừa đóng</H>
           <KV k="Số giao dịch" v={String(summary.transactions)} />
           <KV k="Tổng thu (trừ hoàn)" v={money(summary.collected_total)} bold />
-          {summary.cash_counted !== null ? <KV k="Tiền mặt kiểm đếm" v={money(summary.cash_counted)} /> : null}
+          <KV k="Trong đó tiền mặt" v={money(summary.cash_expected)} />
+          {summary.cash_counted !== null ? (
+            <>
+              <KV k="Tiền mặt kiểm đếm" v={money(summary.cash_counted)} />
+              <KV k="Chênh lệch" v={cashDiffText(summary.cash_expected, summary.cash_counted)} bold />
+            </>
+          ) : null}
         </Card>
       ) : null}
       <H>Lịch ca của tôi</H>

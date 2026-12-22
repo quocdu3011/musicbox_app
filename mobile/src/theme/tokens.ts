@@ -59,6 +59,16 @@ export const light: Palette = {
   scrim: 'rgba(20,10,40,0.45)',
 };
 
+/**
+ * Màu phân loại trong biểu đồ cơ cấu, gán theo thứ tự cố định cho từng hạng mục (không theo thứ hạng).
+ * Thứ tự này đã qua kiểm tra mù màu và tương phản trên `surface`; đổi màu hoặc đổi thứ tự thì phải kiểm lại.
+ * Vài màu bản sáng dưới 3:1 nên chú giải luôn ghi tên và số tiền bên cạnh.
+ */
+export const SERIES = {
+  dark: ['#338CED', '#E76624', '#00A888', '#D28E05', '#E24D8B', '#0AAC23'],
+  light: ['#257DE0', '#F47230', '#00B894', '#F2A600', '#EE7FAC', '#008A17'],
+} as const;
+
 // Lưới 4: mọi khoảng cách là bội của 4.
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 export const radius = { sm: 8, md: 12, lg: 16, xl: 24, pill: 999 } as const;

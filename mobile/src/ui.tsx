@@ -11,30 +11,42 @@ export * from './components';
 export * from './sheet';
 export * from './toast';
 
-/** Tải dữ liệu GET, tự tải lại mỗi khi màn hình được focus. */
+/** Tải dữ liệu GET, tự tải lại mỗi khi màn hình được focus. Phản hồi của yêu cầu cũ đến muộn bị bỏ qua. */
 export function useGet<T>(path: string | null) {
-  const [data, setData] = useState<T | null>(null);
+  const [state, setState] = useState<{ path: string | null; data: T | null }>({ path: null, data: null });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const seq = useRef(0);
   const load = useCallback(async () => {
     if (!path) {
       return;
     }
+    const me = ++seq.current;
     setError(null);
     try {
-      setData(await get<T>(path));
+      const data = await get<T>(path);
+      if (me === seq.current) {
+        setState({ path, data });
+      }
     } catch (e) {
-      setError(errorMessage(e));
+      if (me === seq.current) {
+        setError(errorMessage(e));
+      }
     } finally {
-      setLoading(false);
+      if (me === seq.current) {
+        setLoading(false);
+      }
     }
   }, [path]);
+  // Đổi bộ lọc (path khác) thì không hiện số liệu của bộ lọc cũ dưới nhãn mới; path null (bảng đang đóng) giữ dữ liệu.
+  const data = !path || state.path === path ? state.data : null;
   useFocusEffect(
     useCallback(() => {
       load();
     }, [load]),
   );
-  return { data, loading, error, reload: load };
+  const pending = !!path && state.path !== path && !error;
+  return { data, loading: loading || pending, error, reload: load };
 }
 
 /**

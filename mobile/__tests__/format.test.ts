@@ -1,4 +1,7 @@
-import { fmtDateTime, fmtRange, isoDateVn, money, vnToIso } from '../src/format';
+import { compactMoney, fmtDateTime, fmtRange, isoDateVn, money, periodRange, vnToIso } from '../src/format';
+import { niceTicks } from '../src/charts';
+
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaInsetsContext: require('react').createContext(null) }));
 
 test('money format dùng dấu chấm ngăn cách nghìn', () => {
   expect(money(0)).toBe('0đ');
@@ -106,4 +109,28 @@ describe('stayProgress / fmtRemaining', () => {
     expect(fmtRemaining(-10)).toBe('Quá 10 phút');
     expect(fmtRemaining(-125)).toBe('Quá 2 giờ 05');
   });
+});
+
+test('compactMoney: đơn vị, làm tròn lên đơn vị kế, số âm', () => {
+  expect([0, 500, 850000, 999950, 1250000, 25000000, 1200000000, -400000].map(compactMoney)).toEqual(['0', '500', '850k', '1 tr', '1,3 tr', '25 tr', '1,2 tỷ', '−400k']);
+});
+
+test('periodRange: gồm cả hai đầu, kết thúc hôm nay theo giờ VN', () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-03-09T18:00:00Z')); // 01:00 ngày 10/03 giờ VN
+  expect(periodRange('today')).toEqual({ from: '2026-03-10', to: '2026-03-10' });
+  expect(periodRange('7d')).toEqual({ from: '2026-03-04', to: '2026-03-10' });
+  expect(periodRange('30d')).toEqual({ from: '2026-02-09', to: '2026-03-10' });
+  expect(periodRange('month')).toEqual({ from: '2026-03-01', to: '2026-03-10' });
+  jest.useRealTimers();
+});
+
+test('niceTicks: tròn số, phủ hết dữ liệu, luôn có 0', () => {
+  expect(niceTicks([0, 0])).toEqual([0]);
+  for (const v of [[3, 1234567], [-200000, 1600000], [-5, -1], [7]]) {
+    const t = niceTicks(v);
+    expect(t).toContain(0);
+    expect(t[0]).toBeLessThanOrEqual(Math.min(...v));
+    expect(t[t.length - 1]).toBeGreaterThanOrEqual(Math.max(0, ...v));
+    expect(t.length).toBeLessThanOrEqual(6);
+  }
 });

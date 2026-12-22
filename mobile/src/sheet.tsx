@@ -1,6 +1,6 @@
 /* eslint-disable react-native/no-inline-styles -- primitives tính style từ token theo chủ đề lúc render; màn hình dùng primitives, không viết style tay */
 import React from 'react';
-import { KeyboardAvoidingView, Modal, Pressable, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useInsets } from './components';
 import { radius, space, type as typeScale, useTheme } from './theme';
 
@@ -18,12 +18,12 @@ export function BottomSheet({ visible, onClose, title, children }: { visible: bo
         <View
           accessibilityViewIsModal
           style={{
-            backgroundColor: c.surface, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, borderWidth: 1, borderBottomWidth: 0,
+            maxHeight: '90%', backgroundColor: c.surface, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, borderWidth: 1, borderBottomWidth: 0,
             borderColor: c.border, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.lg + insets.bottom,
           }}>
           <View style={{ alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: c.border, marginBottom: space.md }} />
           {title ? <Text accessibilityRole="header" style={[typeScale.heading, { color: c.text, marginBottom: space.sm }]}>{title}</Text> : null}
-          {children}
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
         </View>
       </KeyboardAvoidingView>
     </Modal>

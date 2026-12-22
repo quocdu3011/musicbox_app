@@ -65,6 +65,10 @@ export interface Payment {
   status: string;
   ref: string | null;
   created_at: string;
+  room_code?: string | null;
+  customer_name?: string | null;
+  /** Tổng đã hoàn trong cùng phạm vi (cọc của đơn hoặc hóa đơn của phiên). */
+  refunded?: number;
 }
 
 export interface Stay {
@@ -122,6 +126,8 @@ export interface Shift {
   closed_at: string | null;
   status: 'scheduled' | 'open' | 'closed';
   note: string | null;
+  cash_expected?: number | null;
+  cash_counted?: number | null;
 }
 
 export interface RoomType {
@@ -176,6 +182,51 @@ export interface BillPreview {
   promo_error: string | null;
   points_balance: number | null;
   points_used: number;
+}
+
+export interface Customer {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string | null;
+  active: boolean;
+  created_at: string;
+  visits: number;
+  spent: number;
+  points: number;
+  last_visit: string | null;
+}
+
+export interface Kpis {
+  revenue: number;
+  expenses: number;
+  cogs: number;
+  profit: number;
+  stays: number;
+  avg_bill: number;
+  occupancy_rate: number;
+  bookings: number;
+  cancelled: number;
+  cancel_rate: number;
+}
+
+export interface Overview {
+  days: number;
+  group: 'hour' | 'day';
+  current: Kpis;
+  previous: Kpis;
+  /** group 'hour' chỉ có doanh thu; 'day' có đủ chi phí, giá vốn, lãi. */
+  series: { period: string; revenue: number; expenses?: number; cogs?: number; profit?: number }[];
+  methods: { key: string; amount: number }[];
+  expenses: { key: string; amount: number }[];
+  busy: { dow: number; hour: number; n: number }[];
+}
+
+export interface Attention {
+  low_stock: { id: string; name: string; stock: number }[];
+  overdue_stays: { id: string; room_code: string; end_at: string; customer_name: string | null }[];
+  unpaid_stays: { id: string; room_code: string; amount_due: number; refund_due: number; customer_name: string | null }[];
+  pending_bookings: { id: string; room_code: string; start_at: string; deposit: number; customer_name: string | null }[];
 }
 
 export interface LoyaltyView {
