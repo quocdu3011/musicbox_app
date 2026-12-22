@@ -10,6 +10,15 @@ export const DEMO = {
   customer: { email: 'khach@musicbox.test', password: 'Khach@1234' },
 };
 
+// [tên, nhóm, giá bán, giá vốn, tồn kho]
+export const MENU = [
+  ['Bia Tiger (lon)', 'drink', 25000, 15000, 200],
+  ['Nước suối', 'drink', 10000, 4000, 200],
+  ['Nước ngọt', 'drink', 15000, 8000, 200],
+  ['Snack', 'food', 20000, 9000, 100],
+  ['Trái cây dĩa', 'food', 90000, 40000, null],
+];
+
 export function seed(db) {
   if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0) return false;
 
@@ -43,15 +52,8 @@ export function seed(db) {
     db.prepare('INSERT INTO holidays (id, date, name, multiplier) VALUES (?,?,?,?)').run(uuid(), date, name, 1.3);
   } // Tết âm lịch thay đổi mỗi năm: quản lý tự nhập ngày cụ thể
 
-  const menu = [
-    ['Bia Tiger (lon)', 'drink', 25000, 200],
-    ['Nước suối', 'drink', 10000, 200],
-    ['Nước ngọt', 'drink', 15000, 200],
-    ['Snack', 'food', 20000, 100],
-    ['Trái cây dĩa', 'food', 90000, null],
-  ];
-  for (const [name, category, price, stock] of menu) {
-    db.prepare('INSERT INTO menu_items (id, name, category, price, stock, active) VALUES (?,?,?,?,?,1)').run(uuid(), name, category, price, stock);
+  for (const [name, category, price, cost, stock] of MENU) {
+    db.prepare('INSERT INTO menu_items (id, name, category, price, cost, stock, active) VALUES (?,?,?,?,?,?,1)').run(uuid(), name, category, price, cost, stock);
   }
   return true;
 }

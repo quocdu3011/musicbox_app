@@ -12,6 +12,7 @@ import { seed, DEMO } from '../src/seed.js';
 import { computeAmount } from '../src/pricing.js';
 import { sha256 } from '../src/auth.js';
 import { expireBookings, notify, sendReminders } from '../src/services.js';
+import { addHistory } from '../scripts/demo-history.js';
 
 let server, base, db;
 const tok = {};
@@ -1339,4 +1340,19 @@ test('đối soát ca chỉ tính tiền mặt; nhập kho cộng dồn; nhật 
 
   const logs = (await call('GET', '/audit?group=menu', { token: A.manager })).body.logs;
   assert.deepEqual(logs.map((x) => x.action), ['menu.restock']);
+});
+
+test('dữ liệu lịch sử giả: tiền khớp nhau, không chồng giờ phòng, chạy lại không nhân đôi', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const now = Date.parse('2026-06-30T05:00:00.000Z');
+  const count = addHistory(A.db, { days: 30, now });
+  assert.ok(count.stays > 150, `chỉ có ${count.stays} lượt`);
+  assert.equal(addHistory(A.db, { days: 30, now }), null);
+  const n = (sql) => Object.values(A.db.prepare(sql).get())[0];
+  assert.equal(n('SELECT COUNT(*) FROM stays WHERE checkout_at > \'2026-06-30T05:00:00.000Z\''), 0);
+  assert.equal(n("SELECT (SELECT SUM(total_amount) FROM stays) - (SELECT SUM(amount) FROM payments)"), 0);
+  assert.equal(n(`SELECT COUNT(*) FROM stays a JOIN stays b ON a.room_id = b.room_id AND a.id < b.id AND a.checkin_at < b.checkout_at AND a.checkout_at > b.checkin_at`), 0);
+  const days = A.db.prepare("SELECT SUM(cash_expected) AS s FROM shifts").get().s;
+  assert.equal(days, n("SELECT SUM(amount) FROM payments WHERE method = 'cash' AND created_at < '2026-06-29T17:00:00.000Z'"));
 });
