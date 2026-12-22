@@ -1460,3 +1460,34 @@ test('chi tiết đơn: khách thấy hóa đơn phiên của mình, hạn giữ
   const other = (await call('POST', '/auth/register', { body: { full_name: 'Người Khác', email: 'khac@musicbox.test', password: 'Matkhau123' } })).body.access_token;
   assert.equal((await call('GET', `/bookings/${b.id}`, { token: other })).status, 404);
 });
+
+test('đơn mới của khách báo cho mọi nhân viên đang làm khi đã cọc, và báo lại nếu khách hủy', async (t) => {
+  const A = await isolatedApp();
+  t.after(() => A.close());
+  const { call, db: d } = A;
+  const customer = (await call('POST', '/auth/login', { body: DEMO.customer })).body.access_token;
+  d.prepare("INSERT INTO users (id, full_name, email, password_hash, role, active, created_at) VALUES ('nghi', 'Đã nghỉ', 'nghi@musicbox.test', 'x', 'staff', 0, ?)").run(inMinutes(0));
+  const room = d.prepare("SELECT id FROM rooms WHERE code = 'V01'").get().id;
+  const make = async (token, extra = {}) => (await call('POST', '/bookings', { token, body: { room_id: room, start_at: inMinutes(extra.at ?? 300), end_at: inMinutes((extra.at ?? 300) + 60), guests: 5, ...extra.body } })).body.booking;
+  const inbox = async (token) => (await call('GET', '/notifications', { token })).body.notifications.filter((n) => n.type.startsWith('team.'));
+
+  const b = await make(customer, { body: { note: 'Sinh nhật' } });
+  assert.equal((await inbox(A.staff)).length, 0); // mới giữ chỗ, chưa cọc
+  await call('POST', `/bookings/${b.id}/pay-deposit`, { token: customer });
+  for (const token of [A.staff, A.manager]) {
+    const [n] = await inbox(token);
+    assert.equal(n.entity_id, b.id);
+    assert.match(n.body, /Lê Khách Hàng đặt phòng V01 .* 5 người.*Ghi chú: Sinh nhật/);
+  }
+  assert.equal((await inbox(customer)).length, 0);
+  assert.equal(d.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = 'nghi'").get().n, 0);
+  await call('POST', `/bookings/${b.id}/cancel`, { token: customer });
+  assert.deepEqual((await inbox(A.staff)).map((n) => n.type).sort(), ['team.booking_cancelled', 'team.new_booking']);
+
+  // nhân viên tự đặt hộ, hoặc khách hủy đơn chưa cọc: không báo
+  const own = await make(A.staff, { at: 500, body: { guest_name: 'Khách lẻ' } });
+  await call('POST', `/bookings/${own.id}/pay-deposit`, { token: A.staff, body: { method: 'cash' } });
+  const pending = await make(customer, { at: 700 });
+  await call('POST', `/bookings/${pending.id}/cancel`, { token: customer });
+  assert.equal((await inbox(A.staff)).length, 2);
+});

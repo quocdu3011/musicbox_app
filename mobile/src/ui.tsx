@@ -137,11 +137,20 @@ export function useNow(intervalMs = 30000) {
 const unreadListeners = new Set<() => void>();
 export const refreshUnread = () => unreadListeners.forEach(fn => fn());
 
-export function useUnread(intervalMs = 60000) {
+/** `onNew(n)`: được gọi khi số chưa đọc tăng thêm n so với lần xem trước (không gọi ở lần tải đầu). */
+export function useUnread(intervalMs = 60000, onNew?: (added: number) => void) {
   const [unread, setUnread] = useState(0);
+  const last = useRef<number | null>(null);
+  const notifyNew = useRef(onNew);
+  notifyNew.current = onNew;
   const load = useCallback(async () => {
     try {
-      setUnread((await get<{ unread: number }>('/notifications/unread-count')).unread);
+      const n = (await get<{ unread: number }>('/notifications/unread-count')).unread;
+      if (last.current !== null && n > last.current) {
+        notifyNew.current?.(n - last.current);
+      }
+      last.current = n;
+      setUnread(n);
     } catch {
       // mất mạng thì giữ số cũ
     }

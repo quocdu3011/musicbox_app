@@ -5,5 +5,6 @@ export type RootStackParamList = {
   BookRoom: { forGuest?: boolean } | undefined;
   BookingDetail: { id: string };
   StayDetail: { id: string };
+  Inbox: undefined;
   WalkIn: { room: { id: string; code: string; capacity: number } };
 };

@@ -86,3 +86,26 @@ test('lỗi mạng giữ nguyên số cũ; gỡ mount thì ngừng poll', async 
   refreshUnread(); // không còn listener nên không gọi API
   expect(api.get).not.toHaveBeenCalled();
 });
+
+test('onNew: chỉ báo phần tăng thêm, không báo ở lần tải đầu hay khi số giảm', async () => {
+  const onNew = jest.fn();
+  const Bell = () => {
+    useUnread(30000, onNew);
+    return null;
+  };
+  await act(async () => {
+    roots.push(ReactTestRenderer.create(<Bell />));
+  });
+  const tick = () => act(async () => jest.advanceTimersByTime(30000));
+  expect(onNew).not.toHaveBeenCalled(); // 2 thông báo cũ có sẵn
+  unread = 4;
+  await tick();
+  expect(onNew.mock.calls).toEqual([[2]]);
+  await tick();
+  unread = 0;
+  await tick();
+  expect(onNew).toHaveBeenCalledTimes(1);
+  unread = 1;
+  await tick();
+  expect(onNew).toHaveBeenLastCalledWith(1);
+});

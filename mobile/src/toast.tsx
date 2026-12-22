@@ -12,7 +12,7 @@ const noop = () => {};
 const Ctx = createContext<Api>({ success: noop, error: noop, info: noop });
 export const useToast = () => useContext(Ctx);
 
-export const TOAST_MS: Record<Kind, number> = { success: 3000, info: 3000, error: 5000 };
+export const TOAST_MS: Record<Kind, number> = { success: 3000, info: 8000, error: 5000 }; // info: báo đơn mới, cần đủ lâu để đọc
 
 /**
  * Phản hồi nhẹ, không chặn thao tác: thay cho hộp thoại hệ thống khi thành công/lỗi.

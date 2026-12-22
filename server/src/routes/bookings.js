@@ -9,7 +9,7 @@ import {
   computeAmount, depositFor, CANCEL_FREE_HOURS, PENDING_HOLD_MINUTES, MIN_BOOKING_MINUTES, MAX_BOOKING_MINUTES,
 } from '../pricing.js';
 import {
-  BOOKING_SELECT, getRules, getBookingOr404, getStayOr404, isRoomFree, recordPayment, depositHeld, canSee, notify, vnd, vnTime,
+  BOOKING_SELECT, getRules, getBookingOr404, getStayOr404, isRoomFree, recordPayment, depositHeld, canSee, notify, notifyTeam, vnd, vnTime,
 } from '../services.js';
 
 const iso = z.string().datetime({ offset: true });
@@ -159,6 +159,14 @@ export default function bookingRoutes(db) {
       body: `Phòng ${b.room_code} lúc ${vnTime(b.start_at)} đã được xác nhận. Đã nhận cọc ${vnd(b.deposit)}.`,
       entity: 'booking', entityId: b.id, dedupe: `confirmed:${b.id}`,
     });
+    // Báo khi khách đã cọc, không báo lúc mới giữ chỗ: đơn giữ chỗ có thể tự hủy sau ít phút.
+    if (!isStaff(req.user)) {
+      notifyTeam(db, {
+        type: 'team.new_booking', title: 'Đơn đặt phòng mới',
+        body: `${b.customer_name} đặt phòng ${b.room_code} lúc ${vnTime(b.start_at)}, ${b.guests} người. Đã cọc ${vnd(b.deposit)}.${b.note ? ` Ghi chú: ${b.note}` : ''}`,
+        entity: 'booking', entityId: b.id, dedupe: `team-new:${b.id}`,
+      });
+    }
     res.json({ booking: getBookingOr404(db, b.id), payment_id: paymentId });
   });
 
@@ -189,6 +197,13 @@ export default function bookingRoutes(db) {
         type: 'booking.cancelled', title: 'Đơn đặt phòng đã bị hủy',
         body: `Đơn phòng ${b.room_code} lúc ${vnTime(b.start_at)} đã được nhân viên hủy.`,
         entity: 'booking', entityId: b.id, dedupe: `cancelled:${b.id}`,
+      });
+    }
+    if (b.status === 'confirmed' && !isStaff(req.user)) {
+      notifyTeam(db, {
+        type: 'team.booking_cancelled', title: 'Khách hủy đơn',
+        body: `${b.customer_name} đã hủy phòng ${b.room_code} lúc ${vnTime(b.start_at)}.`,
+        entity: 'booking', entityId: b.id, dedupe: `team-cancel:${b.id}`,
       });
     }
     if (refunded > 0) {

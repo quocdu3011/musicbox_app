@@ -150,6 +150,13 @@ export function notify(db, userId, { type, title, body, entity = null, entityId 
   return r.changes > 0;
 }
 
+/** Gửi cùng một thông báo cho mọi nhân viên và quản lý đang hoạt động. `dedupe` được tách riêng theo từng người. */
+export function notifyTeam(db, n) {
+  for (const { id } of db.prepare("SELECT id FROM users WHERE role IN ('staff','manager') AND active = 1").all()) {
+    notify(db, id, { ...n, dedupe: `${n.dedupe}:${id}` });
+  }
+}
+
 export const REMINDER_MINUTES = 60;
 
 /** Nhắc khách có đơn đã xác nhận sắp bắt đầu trong REMINDER_MINUTES phút. Chạy lại nhiều lần không tạo trùng. */

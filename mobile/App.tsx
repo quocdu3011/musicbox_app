@@ -1,15 +1,15 @@
 /* eslint-disable react-native/no-inline-styles -- primitives tính style từ token theo chủ đề lúc render; màn hình dùng primitives, không viết style tay */
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StatusBar, View } from 'react-native';
+import { ActivityIndicator, StatusBar, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { DarkTheme, DefaultTheme, NavigationContainer } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, useNavigation } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { AuthProvider, useAuth } from './src/AuthContext';
 import type { RootStackParamList } from './src/navigation';
 import { Mode, ThemeProvider, useTheme } from './src/theme';
 import { Icon, IconName } from './src/icons';
-import { ToastProvider } from './src/toast';
+import { ToastProvider, useToast } from './src/toast';
 import { loadThemeMode, saveThemeMode } from './src/storage';
 import { LoginScreen, RegisterScreen } from './src/screens/AuthScreens';
 import { BookRoomScreen } from './src/screens/BookRoomScreen';
@@ -19,7 +19,10 @@ import { AdminScreen } from './src/screens/manager/AdminScreen';
 import { DashboardScreen } from './src/screens/manager/DashboardScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { NotificationsScreen } from './src/screens/NotificationsScreen';
-import { useUnread } from './src/ui';
+import { IconButton, useUnread } from './src/ui';
+import { get } from './src/api';
+import type { AppNotification } from './src/types';
+import { radius, space } from './src/theme';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator();
@@ -67,10 +70,37 @@ function CustomerTabs() {
   );
 }
 
+/** Chuông thông báo trên thanh tiêu đề của nhân viên và quản lý; có đơn mới thì hiện toast ngay ở màn hình đang mở. */
+function useTeamInbox() {
+  const { c } = useTheme();
+  const nav = useNavigation<any>();
+  const toast = useToast();
+  const unread = useUnread(30000, async added => {
+    try {
+      const [n] = (await get<{ notifications: AppNotification[] }>('/notifications?limit=1')).notifications;
+      toast.info(added > 1 ? `Có ${added} thông báo mới. ${n.title}: ${n.body}` : `${n.title}: ${n.body}`);
+    } catch {
+      // không tải được nội dung thì số trên chuông vẫn báo
+    }
+  });
+  const headerRight = () => (
+    <View style={{ marginRight: space.sm }}>
+      <IconButton icon="bell" label={unread ? `Thông báo, ${unread} chưa đọc` : 'Thông báo'} onPress={() => nav.navigate('Inbox')} />
+      {unread ? (
+        <View pointerEvents="none" style={{ position: 'absolute', top: 4, right: 2, minWidth: 18, height: 18, borderRadius: radius.pill, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: c.dangerFill }}>
+          <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>{unread > 99 ? '99+' : unread}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+  return { headerRight };
+}
+
 function StaffTabs() {
   const { tabs } = useChrome();
+  const inbox = useTeamInbox();
   return (
-    <Tab.Navigator screenOptions={tabs}>
+    <Tab.Navigator screenOptions={{ ...tabs, ...inbox }}>
       <Tab.Screen name="Board" component={RoomBoardScreen} options={{ title: 'Phòng', tabBarIcon: tabIcon('mic') }} />
       <Tab.Screen name="Bookings" component={BookingsScreen} options={{ title: 'Đơn đặt', tabBarIcon: tabIcon('calendar-days') }} />
       <Tab.Screen name="Shift" component={ShiftScreen} options={{ title: 'Ca làm', tabBarIcon: tabIcon('clock') }} />
@@ -81,8 +111,9 @@ function StaffTabs() {
 
 function ManagerTabs() {
   const { tabs } = useChrome();
+  const inbox = useTeamInbox();
   return (
-    <Tab.Navigator screenOptions={tabs}>
+    <Tab.Navigator screenOptions={{ ...tabs, ...inbox }}>
       <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ title: 'Tổng quan', tabBarIcon: tabIcon('dashboard') }} />
       <Tab.Screen name="Board" component={RoomBoardScreen} options={{ title: 'Phòng', tabBarIcon: tabIcon('mic') }} />
       <Tab.Screen name="Bookings" component={BookingsScreen} options={{ title: 'Đơn đặt', tabBarIcon: tabIcon('calendar-days') }} />
@@ -120,6 +151,7 @@ function Root() {
           <Stack.Screen name="BookRoom" component={BookRoomScreen} options={{ title: 'Đặt phòng' }} />
           <Stack.Screen name="BookingDetail" component={BookingDetailScreen} options={{ title: 'Chi tiết đơn' }} />
           <Stack.Screen name="StayDetail" component={StayDetailScreen} options={{ title: 'Phiên hát' }} />
+          <Stack.Screen name="Inbox" component={NotificationsScreen} options={{ title: 'Thông báo' }} />
           <Stack.Screen name="WalkIn" component={WalkInScreen} options={{ title: 'Khách vãng lai' }} />
         </>
       )}
