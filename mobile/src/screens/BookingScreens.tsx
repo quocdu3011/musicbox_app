@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Linking, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation';
-import type { Booking, Payment, Room, Stay } from '../types';
-import { get, post } from '../api';
+import type { Booking, BookingDetail, Payment, Room, Stay } from '../types';
+import { post } from '../api';
 import { useAuth } from '../AuthContext';
-import { Badge, Button, Card, Chip, Empty, ErrorBox, H, KV, Row, Screen, T, LoadMore, SkeletonCards, confirm, useAction, useGet, usePaged, usePasswordPrompt } from '../ui';
-import { BOOKING_STATUS, KIND_LABEL, METHOD_LABEL, fmtDateTime, fmtRange, money } from '../format';
+import { Badge, Button, Card, Empty, ErrorBox, H, KV, ProgressBar, Row, Screen, T, LoadMore, SkeletonCards, confirm, useAction, useGet, useNow, usePaged, usePasswordPrompt } from '../ui';
+import { BOOKING_STATUS, KIND_LABEL, METHOD_LABEL, fmtDateTime, fmtRange, fmtRemaining, isoDateVn, money, stayProgress } from '../format';
 import { Icon } from '../icons';
 import { space, statusColorOf, useTheme } from '../theme';
-import { Filter } from './manager/shared';
+import { Filter } from '../forms';
+import { FinalBill } from './StayDetailScreen';
 
 const FILTERS: { key: string; label: string }[] = [
   { key: '', label: 'Tất cả' },
@@ -21,14 +22,17 @@ const FILTERS: { key: string; label: string }[] = [
   { key: 'cancelled', label: 'Đã hủy' },
 ];
 
+const DAYS = [{ key: '', label: 'Mọi ngày' }, { key: '0', label: 'Hôm nay' }, { key: '1', label: 'Ngày mai' }, { key: '-1', label: 'Hôm qua' }];
+
 export function BookingsScreen() {
   const nav = useNavigation<any>();
   const { user } = useAuth();
   const [status, setStatus] = useState('');
   const [roomId, setRoomId] = useState('');
+  const [day, setDay] = useState('');
   const isStaff = user?.role !== 'customer';
   const rooms = useGet<{ rooms: Room[] }>(isStaff ? '/rooms' : null);
-  const query = [status && `status=${status}`, roomId && `room_id=${roomId}`].filter(Boolean).join('&');
+  const query = [status && `status=${status}`, roomId && `room_id=${roomId}`, day && `date=${isoDateVn(Number(day))}`].filter(Boolean).join('&');
   const { items, loading, loadingMore, error: listError, reload, more, hasMore } = usePaged<Booking>(`/bookings${query && `?${query}`}`, 'bookings');
   const error = listError ?? rooms.error;
   const refresh = () => { reload(); rooms.reload(); };
@@ -40,11 +44,8 @@ export function BookingsScreen() {
       ) : (
         <Button title="Đặt phòng mới" icon="plus" onPress={() => nav.navigate('BookRoom')} />
       )}
-      <Row style={{ flexWrap: 'wrap', marginTop: 8 }}>
-        {FILTERS.map(f => (
-          <Chip key={f.key} label={f.label} active={status === f.key} onPress={() => setStatus(f.key)} />
-        ))}
-      </Row>
+      {isStaff ? <Filter options={DAYS} value={day} onChange={setDay} /> : null}
+      <Filter options={FILTERS} value={status} onChange={setStatus} />
       {rooms.data ? (
         <Filter options={[{ key: '', label: 'Mọi phòng' }, ...rooms.data.rooms.map(r => ({ key: r.id, label: r.code }))]} value={roomId} onChange={setRoomId} />
       ) : null}
@@ -63,6 +64,7 @@ export function BookingsScreen() {
           </Row>
           <T muted>{fmtRange(b.start_at, b.end_at)}</T>
           {isStaff ? <T muted>Khách: {b.customer_name ?? b.guest_name ?? '—'}</T> : null}
+          {b.note ? <T muted variant="caption" numberOfLines={1}>Ghi chú: {b.note}</T> : null}
           <T bold color={c.primaryText} tabular>{money(b.total_estimate)}</T>
         </Card>
       ))}
@@ -75,11 +77,16 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
   const { user } = useAuth();
   const { busy, run } = useAction();
   const { ask, node } = usePasswordPrompt();
-  const { data, error, reload } = useGet<{ booking: Booking; payments: Payment[] }>(`/bookings/${route.params.id}`);
+  const { data, error, reload } = useGet<BookingDetail>(`/bookings/${route.params.id}`);
   const isStaff = user?.role !== 'customer';
   const isManager = user?.role === 'manager';
   const { c } = useTheme();
+  const now = useNow(15000);
   const b = data?.booking;
+  const stay = data?.stay;
+  const holdLeft = data?.pay_before ? (Date.parse(data.pay_before) - now) / 60000 : null;
+  const held = data?.cancel?.held ?? 0;
+  const free = !!data?.cancel && now <= Date.parse(data.cancel.free_until);
 
   const payDeposit = (method: 'sandbox' | 'cash' | 'transfer') =>
     run(async () => {
@@ -96,7 +103,7 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
     await run(async () => {
       const r = await post<{ refunded: number }>(`/bookings/${route.params.id}/cancel`, { force_refund: force, confirm_password: confirmPw });
       await reload();
-      Alert.alert('Đã hủy đơn', r.refunded > 0 ? `Hoàn cọc ${money(r.refunded)}` : 'Không hoàn cọc (hủy sát giờ).');
+      Alert.alert('Đã hủy đơn', r.refunded > 0 ? `Hoàn cọc ${money(r.refunded)}` : held > 0 ? 'Không hoàn cọc (hủy sát giờ).' : 'Đơn chưa đặt cọc nên không phát sinh hoàn tiền.');
     });
   };
 
@@ -106,21 +113,14 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
       navigation.replace('StayDetail', { id: r.stay.id });
     });
 
-  const viewStay = () =>
-    run(async () => {
-      const { stays } = await get<{ stays: { id: string; booking_id: string }[] }>('/stays?status=active');
-      const s = stays.find(x => x.booking_id === route.params.id);
-      if (s) {
-        navigation.replace('StayDetail', { id: s.id });
-      }
-    });
-
   if (error) {
     return <Screen><ErrorBox message={error} onRetry={reload} /></Screen>;
   }
   if (!b) {
     return <Screen><SkeletonCards count={2} /></Screen>;
   }
+  const phone = b.customer_phone ?? b.guest_phone;
+  const expired = holdLeft !== null && holdLeft <= 0;
   return (
     <Screen onRefresh={reload}>
       {node}
@@ -134,10 +134,14 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
         <KV k="Thời gian" v={fmtRange(b.start_at, b.end_at)} />
         <KV k="Số người" v={String(b.guests)} />
         <KV k="Khách" v={b.customer_name ?? b.guest_name ?? '—'} />
-        {isStaff ? <KV k="Liên hệ" v={b.customer_phone ?? b.guest_phone ?? '—'} /> : null}
+        {isStaff ? <KV k="Liên hệ" v={phone ?? '—'} /> : null}
+        {b.note ? <T>Ghi chú: {b.note}</T> : null}
         <KV k="Tạm tính" v={money(b.total_estimate)} bold />
         <KV k="Tiền cọc (30%)" v={money(b.deposit)} bold />
+        {isStaff && phone ? <Button title={`Gọi ${phone}`} icon="phone" variant="secondary" size="sm" onPress={() => run(() => Linking.openURL(`tel:${phone.replace(/[^0-9+]/g, '')}`))} /> : null}
       </Card>
+
+      {stay ? <StaySummary stay={stay} now={now} /> : null}
 
       {data.payments.length ? (
         <>
@@ -161,7 +165,9 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
           <Card>
             <Row>
               <Icon name="clock" size={18} color={c.warning} />
-              <T muted style={{ marginLeft: space.sm, flex: 1 }}>Đơn được giữ chỗ 15 phút, cần đặt cọc để xác nhận.</T>
+              <T muted={!expired} color={expired ? c.danger : undefined} style={{ marginLeft: space.sm, flex: 1 }}>
+                {expired ? 'Đã hết thời gian giữ chỗ. Đơn sẽ tự hủy, hãy đặt lại.' : holdLeft !== null ? `Còn ${holdLeft < 1 ? 'dưới 1' : Math.floor(holdLeft)} phút để đặt cọc, sau đó đơn tự hủy.` : 'Đơn được giữ chỗ 15 phút, cần đặt cọc để xác nhận.'}
+              </T>
             </Row>
           </Card>
           {isStaff ? (
@@ -176,7 +182,9 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
       ) : null}
 
       {b.status === 'confirmed' && isStaff ? <Button title="Check-in (mở phòng)" loading={busy} onPress={checkIn} /> : null}
-      {b.status === 'checked_in' && isStaff ? <Button title="Xem phiên đang hát" loading={busy} onPress={viewStay} /> : null}
+      {stay && isStaff && (stay.status === 'active' || !stay.paid) ? (
+        <Button title={stay.status === 'active' ? 'Xem phiên đang hát' : 'Thu tiền phiên này'} onPress={() => navigation.replace('StayDetail', { id: stay.id })} />
+      ) : null}
 
       {(b.status === 'pending' || b.status === 'confirmed') ? (
         <>
@@ -185,7 +193,12 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
             variant="danger"
             loading={busy}
             onPress={() =>
-              confirm('Hủy đơn?', 'Hủy trước giờ bắt đầu từ 2 giờ trở lên sẽ được hoàn cọc; hủy sát giờ sẽ mất cọc.', () => cancel(false), true)
+              confirm(
+                'Hủy đơn?',
+                held === 0 ? 'Đơn chưa đặt cọc nên hủy không mất phí.'
+                  : free ? `Sẽ hoàn cọc ${money(held)}. Hủy từ ${fmtDateTime(data.cancel!.free_until)} trở đi thì mất cọc.`
+                    : `Đã quá hạn hủy miễn phí (${fmtDateTime(data.cancel!.free_until)}): tiền cọc ${money(held)} sẽ không được hoàn.`,
+                () => cancel(false), true)
             }
           />
           {isManager && b.status === 'confirmed' ? (
@@ -194,6 +207,31 @@ export function BookingDetailScreen({ route, navigation }: NativeStackScreenProp
         </>
       ) : null}
     </Screen>
+  );
+}
+
+/** Phiên hát của đơn: đang hát thì hiện giờ còn lại và món đã gọi, xong thì hiện hóa đơn. */
+function StaySummary({ stay, now }: { stay: NonNullable<BookingDetail['stay']>; now: number }) {
+  const { c } = useTheme();
+  const live = stay.status === 'active' ? stayProgress(stay.checkin_at, stay.end_at, now) : null;
+  return (
+    <>
+      <H>{live ? 'Đang hát' : 'Hóa đơn'}</H>
+      <Card>
+        <KV k="Vào lúc" v={fmtDateTime(stay.checkin_at)} />
+        {live ? <KV k="Dự kiến đến" v={fmtDateTime(stay.end_at)} /> : <KV k="Ra lúc" v={fmtDateTime(stay.checkout_at)} />}
+        {live?.valid ? (
+          <>
+            <ProgressBar value={live.ratio} color={live.minutesLeft <= 10 ? c.danger : c.primaryText} label="Tiến độ phiên hát" />
+            <T variant="label" color={live.minutesLeft <= 10 ? c.danger : c.text}>{fmtRemaining(live.minutesLeft)}</T>
+          </>
+        ) : null}
+        {stay.items.map(i => <KV key={i.id} k={`${i.qty} × ${i.name}`} v={money(i.unit_price * i.qty)} />)}
+        {live ? <T muted variant="caption">Tiền giờ được tính khi trả phòng, theo thời gian thực tế.</T> : null}
+      </Card>
+      {live ? null : <FinalBill s={stay} />}
+      {live ? null : <Badge text={stay.paid ? 'Đã thanh toán' : 'Chờ thanh toán'} color={stay.paid ? c.success : c.warning} />}
+    </>
   );
 }
 

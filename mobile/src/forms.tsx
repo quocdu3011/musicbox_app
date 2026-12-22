@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView } from 'react-native';
-import { errorMessage } from '../../api';
-import { PERIODS, PeriodKey } from '../../format';
-import { BottomSheet, Button, Chip, ErrorBox, Field, Row, useToast } from '../../ui';
-import { space } from '../../theme';
+import { errorMessage } from './api';
+import { PERIODS, PeriodKey } from './format';
+import { BottomSheet, Button, Chip, ErrorBox, Field, Row, useToast } from './ui';
+import { space } from './theme';
 
 const wrap = { flexWrap: 'wrap' } as const;
 export const between = { justifyContent: 'space-between' } as const;

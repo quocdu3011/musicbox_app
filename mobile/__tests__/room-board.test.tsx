@@ -44,6 +44,7 @@ beforeEach(() => {
   (AppState as { currentState: string }).currentState = 'active';
   jest.spyOn(api, 'get').mockResolvedValue({ rooms: ROOMS } as never);
   jest.spyOn(api, 'patch').mockResolvedValue({} as never);
+  jest.spyOn(api, 'post').mockResolvedValue({ stay: { id: 'moi' } } as never);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -163,4 +164,44 @@ test('đồng hồ không chạy khi app ở nền (tiết kiệm pin), chạy l
   (AppState as { currentState: string }).currentState = 'active';
   await act(async () => jest.advanceTimersByTime(30000));
   expect(texts().some(x => x.includes('Còn 4 phút'))).toBe(true);
+});
+
+test('đơn kế tiếp: hiện trên thẻ; trong 30 phút tới thì nhận phòng ngay từ sơ đồ, sớm hơn thì chỉ xem đơn', async () => {
+  const at = (min: number) => new Date(NOW + min * 60000).toISOString();
+  (api.get as jest.Mock).mockResolvedValue({ rooms: [
+    { ...ROOMS[0], next_booking: { id: 'b1', start_at: at(20), customer_name: 'Chị Lan' } },
+    room({ id: 'a2', code: 'M09', next_booking: { id: 'b2', start_at: at(120), customer_name: null } }),
+  ] });
+  await render();
+  expect(texts()).toContain('Kế tiếp 18:55 · Chị Lan');
+  await act(async () => tapLabelStartingWith('Phòng M09').props.onPress());
+  expect(texts()).not.toContain('Nhận phòng cho đơn đã đặt');
+  await act(async () => tapLabelStartingWith('Xem đơn kế tiếp').props.onPress());
+  expect(mockNav.navigate).toHaveBeenLastCalledWith('BookingDetail', { id: 'b2' });
+  await act(async () => tapLabelStartingWith('Phòng M01').props.onPress());
+  await act(async () => tapLabelStartingWith('Nhận phòng cho đơn đã đặt').props.onPress());
+  expect(api.post).toHaveBeenCalledWith('/stays/check-in/b1');
+  expect(mockNav.navigate).toHaveBeenLastCalledWith('StayDetail', { id: 'moi' });
+});
+
+test('phiên chưa thu tiền và nhắc mở ca; quản lý không bị nhắc mở ca', async () => {
+  (api.get as jest.Mock).mockResolvedValue({ rooms: ROOMS, shift_open: false, unpaid: [{ id: 's9', room_code: 'S03', amount_due: 555000, refund_due: 0, customer_name: 'Anh Nam' }] });
+  await render();
+  await act(async () => tapLabelStartingWith('S03 chưa thu 555.000đ').props.onPress());
+  expect(mockNav.navigate).toHaveBeenLastCalledWith('StayDetail', { id: 's9' });
+  await act(async () => tapLabelStartingWith('Bạn chưa mở ca').props.onPress());
+  expect(mockNav.navigate).toHaveBeenLastCalledWith('Shift');
+  await act(async () => root.unmount());
+  mockRole = 'manager';
+  await render();
+  expect(tapLabelStartingWith('Bạn chưa mở ca')).toBeUndefined();
+});
+
+test('tự tải lại mỗi 30 giây khi app đang hiện, dừng khi ở nền', async () => {
+  await render();
+  await act(async () => jest.advanceTimersByTime(30000));
+  expect(api.get).toHaveBeenCalledTimes(2);
+  (AppState as { currentState: string }).currentState = 'background';
+  await act(async () => jest.advanceTimersByTime(60000));
+  expect(api.get).toHaveBeenCalledTimes(2);
 });

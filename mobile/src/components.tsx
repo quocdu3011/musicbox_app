@@ -1,14 +1,18 @@
 /* eslint-disable react-native/no-inline-styles -- primitives tính style từ token theo chủ đề lúc render; màn hình dùng primitives, không viết style tay */
-import React, { useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   ActivityIndicator,
   Animated,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Pressable,
   RefreshControl,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   TextInput,
@@ -46,6 +50,48 @@ export function useReduceMotion(): boolean | null {
   return reduce;
 }
 
+/**
+ * Bàn phím mở thì cuộn để ô đang nhập (và khoảng 1-2 dòng ngay dưới nó) nằm trên bàn phím.
+ * KeyboardAvoidingView chỉ thu nhỏ vùng cuộn, không tự cuộn tới ô nhập.
+ * Bọc nội dung bằng `FieldOwner value={owns}`: Field báo cho đúng vùng cuộn chứa nó, vì các tab ẩn cũng nghe sự kiện bàn phím.
+ */
+const FieldOwnerCtx = createContext<{ current: boolean } | null>(null);
+export const FieldOwner = FieldOwnerCtx.Provider;
+export function useKeyboardScroll() {
+  const ref = useRef<ScrollViewInstance>(null);
+  const offset = useRef(0);
+  const owns = useRef(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sub = Keyboard.addListener('keyboardDidShow', e => {
+      if (!owns.current) {
+        return;
+      }
+      // Chờ vùng cuộn thu nhỏ xong rồi mới đo
+      timer = setTimeout(() => {
+        TextInput.State.currentlyFocusedInput()?.measureInWindow((_x, y, _w, h) => {
+          const hidden = y + h + 80 - e.endCoordinates.screenY;
+          if (hidden > 0) {
+            ref.current?.scrollTo({ y: offset.current + hidden, animated: true });
+          }
+        });
+      }, 100);
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, []);
+  const scrollProps = {
+    ref,
+    scrollEventThrottle: 32,
+    onScroll: (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      offset.current = e.nativeEvent.contentOffset.y;
+    },
+  };
+  return { owns, scrollProps };
+}
+
 // ---- Bố cục -------------------------------------------------------------------------------------------------------
 export function Screen({
   children,
@@ -60,10 +106,12 @@ export function Screen({
 }) {
   const { c } = useTheme();
   const insets = useInsets();
+  const keyboard = useKeyboardScroll();
   return (
     // padding: khi bàn phím mở, đẩy ô nhập lên; nếu cửa sổ đã tự co lại thì phần đẩy thêm bằng 0
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior="padding">
       <ScrollView
+        {...keyboard.scrollProps}
         style={{ flex: 1 }}
         contentContainerStyle={pad ? { padding: space.lg, paddingBottom: space.xxl + insets.bottom } : undefined}
         keyboardShouldPersistTaps="handled"
@@ -73,7 +121,7 @@ export function Screen({
             <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={c.primaryText} colors={[c.primary]} progressBackgroundColor={c.surface} />
           ) : undefined
         }>
-        {children}
+        <FieldOwner value={keyboard.owns}>{children}</FieldOwner>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -268,6 +316,7 @@ export function IconButton({ icon, onPress, label, tone }: { icon: IconName; onP
 export function Field({ label, error, helper, style, onFocus, onBlur, ...props }: TextInputProps & { label: string; error?: string; helper?: string }) {
   const { c } = useTheme();
   const [focused, setFocused] = useState(false);
+  const owner = useContext(FieldOwnerCtx);
   const [revealed, setRevealed] = useState(false);
   const isSecret = !!props.secureTextEntry; // ô mật khẩu có nút hiện/ẩn để nhập đúng trên điện thoại
   const borderColor = error ? c.danger : focused ? c.primaryText : c.border;
@@ -285,10 +334,16 @@ export function Field({ label, error, helper, style, onFocus, onBlur, ...props }
           secureTextEntry={isSecret && !revealed}
           onFocus={e => {
             setFocused(true);
+            if (owner) {
+              owner.current = true;
+            }
             onFocus?.(e);
           }}
           onBlur={e => {
             setFocused(false);
+            if (owner) {
+              owner.current = false;
+            }
             onBlur?.(e);
           }}
           style={[

@@ -4,7 +4,7 @@ import type { Promo } from '../../types';
 import { patch, post } from '../../api';
 import { Button, Card, Empty, ErrorBox, Field, H, ProgressBar, Row, SkeletonCards, T, useAction, useGet } from '../../ui';
 import { fmtDateTime, money } from '../../format';
-import { Choice, FormSheet, between, grow, intOf } from './shared';
+import { Choice, FormSheet, between, grow, intOf } from '../../forms';
 
 const KINDS = [{ key: 'percent', label: 'Giảm theo %' }, { key: 'fixed', label: 'Giảm số tiền' }];
 

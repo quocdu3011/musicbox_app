@@ -41,7 +41,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(api, 'get').mockImplementation((async (p: string) => {
     if (p.startsWith('/rooms/schedule')) return { rooms: ROOMS };
-    if (p.startsWith('/rooms/availability')) return { rooms: [{ id: 'r2', price_estimate: 360000 }, { id: 'r1', price_estimate: 150000 }] };
+    if (p.startsWith('/rooms/availability')) return { rooms: [{ id: 'r2', price_estimate: 360000, deposit_estimate: 108000 }, { id: 'r1', price_estimate: 150000, deposit_estimate: 45000 }] };
     throw new Error('unexpected ' + p);
   }) as never);
   jest.spyOn(api, 'post').mockResolvedValue({ booking: { id: 'bk1' } } as never);
@@ -114,11 +114,14 @@ test('chọn ngày khác tải lại lịch của ngày đó; nút ngày báo đ
   expect(dayBtn('ngày 10 tháng 3').props.accessibilityLabel.startsWith('Hôm nay')).toBe(true);
 });
 
-test('TIẾP THEO gửi đúng phòng, giờ bắt đầu/kết thúc UTC, số người rồi mở chi tiết đơn', async () => {
+test('Tiếp theo mở bảng xác nhận (giá, cọc, chính sách hủy) chứ chưa đặt; Đặt phòng gửi đúng phòng, giờ UTC, số người', async () => {
   await render();
   await tap('V01', '10:00');
   await tap('V01', '11:00');
   await act(async () => btn('Tiếp theo').props.onPress());
+  expect(api.post).not.toHaveBeenCalled();
+  expect(texts()).toEqual(expect.arrayContaining(['V01 · VIP', 'T3 10/3, 10:00–11:30', 'Đặt cọc (30%)', '108.000đ']));
+  await act(async () => btn('Đặt phòng').props.onPress());
   expect(api.post).toHaveBeenCalledWith('/bookings', {
     room_id: 'r2', start_at: vn(10), end_at: vn(11, 30), guests: 2,
   });
@@ -128,13 +131,28 @@ test('TIẾP THEO gửi đúng phòng, giờ bắt đầu/kết thúc UTC, số 
 test('đặt hộ khách: phải có tên khách mới đi tiếp, gửi kèm tên và số điện thoại', async () => {
   await render(true);
   await tap('V01', '10:00');
-  expect(btn('Tiếp theo').props.accessibilityState.disabled).toBe(true);
+  await act(async () => btn('Tiếp theo').props.onPress());
+  expect(btn('Đặt phòng').props.accessibilityState.disabled).toBe(true);
   const { TextInput } = require('react-native');
   const input = (l: string) => root.root.findAllByType(TextInput).find((i: any) => i.props.accessibilityLabel === l);
   await act(async () => input('Tên khách')!.props.onChangeText('Chị Hoa'));
   await act(async () => input('Số điện thoại (không bắt buộc)')!.props.onChangeText('0900000007'));
+  await act(async () => input('Ghi chú cho quán (không bắt buộc)')!.props.onChangeText(' Sinh nhật '));
+  await act(async () => btn('Đặt phòng').props.onPress());
+  expect(api.post).toHaveBeenCalledWith('/bookings', expect.objectContaining({ guest_name: 'Chị Hoa', guest_phone: '0900000007', room_id: 'r2', note: 'Sinh nhật' }));
+});
+
+test('có người vừa đặt mất: lỗi hiện trong bảng, đóng bảng thì tải lại lịch', async () => {
+  (api.post as jest.Mock).mockRejectedValue(new api.ApiError(409, 'Phòng đã có người đặt trong khung giờ này'));
+  await render();
+  const schedules = () => (api.get as jest.Mock).mock.calls.filter(c => String(c[0]).startsWith('/rooms/schedule')).length;
+  await tap('V01', '10:00');
   await act(async () => btn('Tiếp theo').props.onPress());
-  expect(api.post).toHaveBeenCalledWith('/bookings', expect.objectContaining({ guest_name: 'Chị Hoa', guest_phone: '0900000007', room_id: 'r2' }));
+  await act(async () => btn('Đặt phòng').props.onPress());
+  expect(texts()).toContain('Phòng đã có người đặt trong khung giờ này');
+  expect(schedules()).toBe(1);
+  await act(async () => root.root.findAll(n => n.props.accessibilityLabel === 'Đóng' && typeof n.props.onPress === 'function').at(-1)!.props.onPress());
+  expect(schedules()).toBe(2);
 });
 
 test('lỗi tải lịch báo bằng toast', async () => {

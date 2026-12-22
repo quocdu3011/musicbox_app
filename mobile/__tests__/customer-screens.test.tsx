@@ -70,6 +70,8 @@ describe('BookingsScreen', () => {
     expect(last()).toBe('/bookings?status=cancelled&room_id=r2&limit=30');
     await press('Mọi phòng');
     expect(last()).toBe('/bookings?status=cancelled&limit=30');
+    await press('Hôm nay');
+    expect(last()).toMatch(/^\/bookings\?status=cancelled&date=\d{4}-\d{2}-\d{2}&limit=30$/);
     await act(async () => root.unmount());
     mockRole = 'customer';
     (api.get as jest.Mock).mockClear();
@@ -115,8 +117,8 @@ describe('BookingsScreen', () => {
 
 describe('BookingDetailScreen', () => {
   const nav = { replace: jest.fn() } as any;
-  const open = async (b: Record<string, unknown>, payments: unknown[] = []) => {
-    jest.spyOn(api, 'get').mockImplementation((async (p: string) => (p === '/bookings/b1' ? { booking: b, payments } : { stays: [] })) as never);
+  const open = async (b: Record<string, unknown>, payments: unknown[] = [], extra: Record<string, unknown> = {}) => {
+    jest.spyOn(api, 'get').mockResolvedValue({ booking: b, payments, ...extra } as never);
     await render(<BookingDetailScreen navigation={nav} route={{ params: { id: 'b1' } } as any} />);
   };
   test('khách, chờ cọc: thanh toán cọc qua cổng thử nghiệm (gắn nhãn rõ), có ghi chú giữ chỗ 15 phút', async () => {
@@ -125,6 +127,34 @@ describe('BookingDetailScreen', () => {
     expect(btn('Thu cọc tiền mặt 90.000đ')).toBeUndefined();
     await press('Thanh toán cọc 90.000đ (cổng thử nghiệm)');
     expect(api.post).toHaveBeenCalledWith('/bookings/b1/pay-deposit', { method: 'sandbox' });
+  });
+  test('chờ cọc: đếm ngược hạn giữ chỗ; hết hạn thì báo rõ', async () => {
+    await open(booking({ note: 'Trang trí sinh nhật' }), [], { pay_before: new Date(Date.now() + 7 * 60000 + 5000).toISOString() });
+    expect(texts()).toEqual(expect.arrayContaining(['Còn 7 phút để đặt cọc, sau đó đơn tự hủy.', 'Ghi chú: Trang trí sinh nhật']));
+    await act(async () => root.unmount());
+    await open(booking(), [], { pay_before: new Date(Date.now() - 1000).toISOString() });
+    expect(texts()).toContain('Đã hết thời gian giữ chỗ. Đơn sẽ tự hủy, hãy đặt lại.');
+  });
+  test('hủy đơn: nói đúng số tiền được hoàn hoặc bị mất của chính đơn này', async () => {
+    const at = (h: number) => new Date(Date.now() + h * 3600000).toISOString();
+    await open(booking({ status: 'confirmed' }), [], { cancel: { held: 90000, free_until: at(5) } });
+    await press('Hủy đơn');
+    expect((Alert.alert as jest.Mock).mock.calls.at(-1)![1]).toContain('Sẽ hoàn cọc 90.000đ');
+    await act(async () => root.unmount());
+    await open(booking({ status: 'confirmed' }), [], { cancel: { held: 90000, free_until: at(-1) } });
+    await press('Hủy đơn');
+    expect((Alert.alert as jest.Mock).mock.calls.at(-1)![1]).toContain('90.000đ sẽ không được hoàn');
+  });
+  test('khách xem hóa đơn phiên của mình, không có nút thu tiền; nhân viên mở được phiên chưa thu', async () => {
+    const stay = { id: 'st9', status: 'completed', paid: 0, checkin_at: '2026-03-10T12:00:00Z', checkout_at: '2026-03-10T13:00:00Z', end_at: '2026-03-10T13:00:00Z', total_amount: 350000, discount: 0, deposit_paid: 90000, amount_due: 260000, refund_due: 0, items_total: 50000, items: [{ id: 'i', name: 'Bia', unit_price: 25000, qty: 2 }] };
+    await open(booking({ status: 'completed' }), [], { stay });
+    expect(texts()).toEqual(expect.arrayContaining(['Hóa đơn', '2 × Bia', '350.000đ', 'Chờ thanh toán']));
+    expect(btn('Thu tiền phiên này')).toBeUndefined();
+    await act(async () => root.unmount());
+    mockRole = 'staff';
+    await open(booking({ status: 'completed' }), [], { stay });
+    await press('Thu tiền phiên này');
+    expect(nav.replace).toHaveBeenCalledWith('StayDetail', { id: 'st9' });
   });
   test('nhân viên, chờ cọc: thu cọc tiền mặt hoặc chuyển khoản; thấy liên hệ khách', async () => {
     mockRole = 'staff';

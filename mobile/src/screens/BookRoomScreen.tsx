@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
 import type { Booking, Room } from '../types';
 import { errorMessage, get, post } from '../api';
-import { Button, Card, Field, Row, SkeletonCards, Stepper, T, useAction, useToast } from '../ui';
+import { Button, Card, Field, KV, Row, SkeletonCards, Stepper, T, useToast } from '../ui';
+import { FormSheet } from '../forms';
 import { dowLabel, isoDateVn, money, vnToIso } from '../format';
 import { Palette, useTheme, withAlpha } from '../theme';
 
@@ -17,6 +18,7 @@ const MIN_SLOTS = 2;
 const CELL_W = 44;
 const ROW_H = 44;
 const LABEL_W = 64;
+const DAYS_AHEAD = 14;
 
 interface ScheduleRoom extends Room {
   busy: { start_at: string; end_at: string }[];
@@ -36,7 +38,7 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
   const forGuest = !!route.params?.forGuest;
   const days = useMemo(
     () =>
-      Array.from({ length: 7 }, (_, i) => {
+      Array.from({ length: DAYS_AHEAD }, (_, i) => {
         const iso = isoDateVn(i);
         const [y, mo, d] = iso.split('-').map(Number);
         return { y, mo, d, dow: dowLabel(new Date(`${iso}T00:00:00Z`).getUTCDay()) };
@@ -47,10 +49,13 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
   const [guests, setGuests] = useState(2);
   const [rooms, setRooms] = useState<ScheduleRoom[] | null>(null);
   const [sel, setSel] = useState<Sel | null>(null);
-  const [price, setPrice] = useState<number | null>(null);
+  const [price, setPrice] = useState<{ total: number; deposit: number } | null>(null);
+  const [note, setNote] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [version, setVersion] = useState(0);
+  const stale = useRef(false);
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
-  const { busy, run } = useAction();
   const toast = useToast();
   const { c } = useTheme();
   const s = useMemo(() => makeStyles(c), [c]);
@@ -77,7 +82,7 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dayIdx]);
+  }, [dayIdx, version]);
 
   const now = Date.now();
   const cellState = (r: ScheduleRoom, slot: number): 'free' | 'booked' | 'locked' => {
@@ -134,7 +139,12 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
     let alive = true;
     const { start, end } = rangeIso();
     get<{ rooms: Room[] }>(`/rooms/availability?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}&guests=${guests}`)
-      .then(r => alive && setPrice(r.rooms.find(x => x.id === sel.roomId)?.price_estimate ?? null))
+      .then(r => {
+        const x = r.rooms.find(y => y.id === sel.roomId);
+        if (alive && x?.price_estimate !== undefined) {
+          setPrice({ total: x.price_estimate, deposit: x.deposit_estimate ?? 0 });
+        }
+      })
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -142,21 +152,30 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel?.roomId, sel?.from, sel?.to, guests]);
 
-  const next = () =>
-    run(async () => {
-      if (!sel || !valid) {
-        return;
-      }
-      const { start, end } = rangeIso();
+  const book = async () => {
+    const { start, end } = rangeIso();
+    try {
       const r = await post<{ booking: Booking }>('/bookings', {
-        room_id: sel.roomId,
+        room_id: sel!.roomId,
         start_at: start,
         end_at: end,
         guests,
+        ...(note.trim() ? { note: note.trim() } : {}),
         ...(forGuest ? { guest_name: guestName.trim(), ...(guestPhone.trim() ? { guest_phone: guestPhone.trim() } : {}) } : {}),
       });
       navigation.replace('BookingDetail', { id: r.booking.id });
-    });
+    } catch (e) {
+      stale.current = true; // có thể vừa có người đặt mất: đóng bảng thì tải lại lịch
+      throw e;
+    }
+  };
+  const closeSheet = () => {
+    setConfirming(false);
+    if (stale.current) {
+      stale.current = false;
+      setVersion(v => v + 1);
+    }
+  };
 
   const firstFree = useMemo(() => {
     if (dayIdx !== 0) {
@@ -177,7 +196,7 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
         <View style={s.pad}>
           <Card>
             <T variant="heading">Tháng {day.mo}, {day.y}</T>
-            <Row style={{ marginTop: 10, justifyContent: 'space-between' }}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.days} contentContainerStyle={s.daysInner}>
               {days.map((d, i) => {
                 const active = i === dayIdx;
                 return (
@@ -194,7 +213,7 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
                   </Pressable>
                 );
               })}
-            </Row>
+            </ScrollView>
           </Card>
 
           <Row style={{ flexWrap: 'wrap', marginTop: 4, marginBottom: 8 }}>
@@ -203,13 +222,6 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
             <Legend color={LOCKED} label="Khoá" />
             <Legend color={c.primary} label="Đang chọn" />
           </Row>
-
-          {forGuest ? (
-            <Card>
-              <Field label="Tên khách" value={guestName} onChangeText={setGuestName} autoCapitalize="words" />
-              <Field label="Số điện thoại (không bắt buộc)" value={guestPhone} onChangeText={setGuestPhone} keyboardType="phone-pad" />
-            </Card>
-          ) : null}
         </View>
 
         {/* Lưới phòng × giờ */}
@@ -267,17 +279,40 @@ export function BookRoomScreen({ navigation, route }: NativeStackScreenProps<Roo
       {/* Thanh tổng kết cố định phía dưới */}
       <View style={s.bar}>
         <Stepper label="Số người" value={guests} min={1} max={30} onChange={v => { setGuests(v); setSel(null); }} />
-        <Row style={{ justifyContent: 'space-between', marginBottom: 10 }}>
+        <Row style={{ justifyContent: 'space-between', marginBottom: 4 }}>
           <T bold>
             {sel && selRoom ? `${selRoom.code} · ${hhmm(sel.from)}–${hhmm(sel.to + 1)}` : 'Chưa chọn giờ'}
           </T>
+          {selRoom?.price_per_hour ? <T muted variant="caption">{selRoom.room_type} · từ {money(selRoom.price_per_hour)}/giờ</T> : null}
         </Row>
         <Row style={{ justifyContent: 'space-between', marginBottom: 10 }}>
           <T bold>Tổng giờ: {valid ? `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}` : '—'}</T>
-          <T bold color={c.primaryText} tabular>Tổng tiền: {valid ? money(price) : '—'}</T>
+          <T bold color={c.primaryText} tabular>Tổng tiền: {valid ? money(price?.total) : '—'}</T>
         </Row>
-        <Button title="Tiếp theo" icon="chevron-right" loading={busy} disabled={!valid || (forGuest && !guestName.trim())} onPress={next} />
+        <Button title="Tiếp theo" icon="chevron-right" disabled={!valid} onPress={() => setConfirming(true)} />
       </View>
+
+      <FormSheet
+        visible={confirming && !!sel} title="Xác nhận đặt phòng" submit="Đặt phòng" okMsg="Đã giữ chỗ. Đặt cọc trong 15 phút để xác nhận."
+        disabled={forGuest && !guestName.trim()} onSubmit={book} onClose={closeSheet}>
+        {sel && selRoom ? (
+          <>
+            <KV k="Phòng" v={`${selRoom.code} · ${selRoom.room_type}`} bold />
+            <KV k="Thời gian" v={`${day.dow} ${day.d}/${day.mo}, ${hhmm(sel.from)}–${hhmm(sel.to + 1)}`} />
+            <KV k="Số người" v={String(guests)} />
+            <KV k="Tiền giờ dự kiến" v={money(price?.total)} />
+            <KV k="Đặt cọc (30%)" v={money(price?.deposit)} bold />
+            <T muted variant="caption" style={s.policy}>Hủy trước giờ hát ít nhất 2 giờ được hoàn cọc. Tiền giờ cuối cùng tính theo thời gian thực tế, chưa gồm đồ ăn uống.</T>
+          </>
+        ) : null}
+        {forGuest ? (
+          <>
+            <Field label="Tên khách" value={guestName} onChangeText={setGuestName} autoCapitalize="words" maxLength={100} />
+            <Field label="Số điện thoại (không bắt buộc)" value={guestPhone} onChangeText={setGuestPhone} keyboardType="phone-pad" maxLength={20} />
+          </>
+        ) : null}
+        <Field label="Ghi chú cho quán (không bắt buộc)" value={note} onChangeText={setNote} autoCapitalize="sentences" maxLength={300} placeholder="Ví dụ: trang trí sinh nhật" />
+      </FormSheet>
     </View>
   );
 }
@@ -296,7 +331,10 @@ const makeStyles = (c: Palette) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: c.bg },
     pad: { padding: 16, paddingBottom: 0 },
-    day: { alignItems: 'center', paddingVertical: 6, width: 44, minHeight: 48, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised },
+    days: { marginTop: 10, marginHorizontal: -16 },
+    daysInner: { paddingHorizontal: 16, gap: 8 },
+    policy: { marginBottom: 12 },
+    day: { alignItems: 'center', paddingVertical: 6, width: 52, minHeight: 48, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: c.border, backgroundColor: c.raised },
     dayActive: { backgroundColor: c.primary, borderColor: c.primary },
     gridWrap: { flexDirection: 'row', backgroundColor: c.surface, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.border },
     headCell: { justifyContent: 'center', alignItems: 'flex-start', paddingLeft: 4, backgroundColor: c.bg, borderBottomWidth: 1, borderColor: c.border },

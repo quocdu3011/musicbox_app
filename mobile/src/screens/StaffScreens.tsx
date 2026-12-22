@@ -1,19 +1,20 @@
-import React, { useState } from 'react';
-import { View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { AppState, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { RootStackParamList } from '../navigation';
 import type { Room, Shift, Stay } from '../types';
 import { patch, post } from '../api';
 import { useAuth } from '../AuthContext';
 import {
-  Badge, BottomSheet, Button, Card, Chip, Empty, ErrorBox, Field, H, KV, ListRow, ProgressBar, Row, Screen, SkeletonCards, Stepper, T,
+  Badge, BottomSheet, Button, Card, Empty, ErrorBox, Field, H, KV, ListRow, ProgressBar, Row, Screen, SkeletonCards, Stepper, T,
   confirm, useAction, useGet, useNow,
 } from '../ui';
 export { StayDetailScreen } from './StayDetailScreen';
 import { Icon, IconName } from '../icons';
 import { cashDiffText, ROOM_STATUS, fmtDateTime, fmtRemaining, fmtTime, money, stayProgress } from '../format';
 import { space, statusColorOf, useTheme } from '../theme';
+import { Filter } from '../forms';
 
 const STATUS_ICON: Record<string, IconName> = { available: 'door-open', occupied: 'mic', cleaning: 'spray-can', maintenance: 'wrench' };
 const FILTERS: { key: string; label: string }[] = [
@@ -32,7 +33,8 @@ function RoomTile({ room, now, onPress }: { room: Room; now: number; onPress: ()
   const who = room.customer_name ?? room.guest_name ?? 'Khách';
   const remaining = live?.valid ? fmtRemaining(live.minutesLeft) : null;
   const urgent = live?.valid && (live.overdue || live.minutesLeft <= 10);
-  const label = [`Phòng ${room.code}`, room.room_type, `${room.capacity} người`, ROOM_STATUS[room.status], remaining].filter(Boolean).join(', ');
+  const next = room.next_booking;
+  const label = [`Phòng ${room.code}`, room.room_type, `${room.capacity} người`, ROOM_STATUS[room.status], remaining, next && `đơn kế tiếp ${fmtTime(next.start_at)}`].filter(Boolean).join(', ');
   return (
     <Card
       onPress={onPress}
@@ -57,18 +59,38 @@ function RoomTile({ room, now, onPress }: { room: Room; now: number; onPress: ()
           ) : null}
         </View>
       ) : null}
+      {next ? <T variant="caption" color={c.info} numberOfLines={1} style={{ marginTop: space.sm }}>Kế tiếp {fmtTime(next.start_at)} · {next.customer_name ?? 'Khách'}</T> : null}
     </Card>
   );
 }
+
+interface Board {
+  rooms: Room[];
+  unpaid?: { id: string; room_code: string; amount_due: number; refund_due: number; customer_name: string | null }[];
+  shift_open?: boolean;
+}
+const CHECKIN_EARLY_MS = 30 * 60000; // server cho nhận phòng sớm tối đa 30 phút
 
 export function RoomBoardScreen() {
   const nav = useNavigation<any>();
   const { user } = useAuth();
   const { busy, run } = useAction();
-  const { data, loading, error, reload } = useGet<{ rooms: Room[] }>('/rooms/board');
+  const { data, loading, error, reload } = useGet<Board>('/rooms/board');
   const now = useNow();
+  const { c } = useTheme();
   const [filter, setFilter] = useState('all');
   const [picked, setPicked] = useState<Room | null>(null);
+  // Màn hình này thường mở suốt ở quầy: tự tải lại để thấy đơn mới và thao tác của máy khác.
+  useFocusEffect(
+    useCallback(() => {
+      const t = setInterval(() => {
+        if (AppState.currentState === 'active') {
+          reload();
+        }
+      }, 30000);
+      return () => clearInterval(t);
+    }, [reload]),
+  );
 
   const setStatus = (r: Room, status: 'available' | 'maintenance' | 'cleaning') => {
     setPicked(null);
@@ -79,7 +101,7 @@ export function RoomBoardScreen() {
   };
 
   // Thao tác theo trạng thái phòng, hiện trong bảng trượt từ đáy (thay cho hộp thoại nhiều nút).
-  const actions = (r: Room): { icon: IconName; title: string; subtitle?: string; onPress: () => void; tone?: 'danger' }[] => {
+  const own = (r: Room): { icon: IconName; title: string; subtitle?: string; onPress: () => void; tone?: 'danger' }[] => {
     if (r.status === 'occupied') {
       return r.stay_id ? [{ icon: 'mic', title: 'Xem phiên hát', subtitle: 'Gọi món, gia hạn, đổi phòng, check-out', onPress: () => { setPicked(null); nav.navigate('StayDetail', { id: r.stay_id }); } }] : [];
     }
@@ -95,21 +117,58 @@ export function RoomBoardScreen() {
     return [{ icon: 'wrench', title: 'Bảo trì xong', subtitle: 'Đưa phòng vào hoạt động lại', onPress: () => setStatus(r, 'available') }];
   };
 
+  type Action = ReturnType<typeof own>[number];
+  const actions = (r: Room): Action[] => {
+    const b = r.next_booking;
+    if (!b) {
+      return own(r);
+    }
+    const who = `${fmtTime(b.start_at)} · ${b.customer_name ?? 'Khách'}`;
+    const checkIn: Action = {
+      icon: 'circle-check', title: 'Nhận phòng cho đơn đã đặt', subtitle: who,
+      onPress: () => {
+        setPicked(null);
+        run(async () => {
+          const res = await post<{ stay: Stay }>(`/stays/check-in/${b.id}`);
+          nav.navigate('StayDetail', { id: res.stay.id });
+        });
+      },
+    };
+    const view: Action = { icon: 'calendar-days', title: 'Xem đơn kế tiếp', subtitle: who, onPress: () => { setPicked(null); nav.navigate('BookingDetail', { id: b.id }); } };
+    const ready = r.status === 'available' && Date.parse(b.start_at) - now <= CHECKIN_EARLY_MS;
+    return [...(ready ? [checkIn] : []), ...own(r), view];
+  };
+
   const rooms = data?.rooms ?? [];
+  const unpaid = data?.unpaid ?? [];
   const counts = rooms.reduce<Record<string, number>>((a, r) => ({ ...a, [r.status]: (a[r.status] ?? 0) + 1 }), {});
   const shown = filter === 'all' ? rooms : rooms.filter(r => r.status === filter);
   const sel = picked ? actions(picked) : [];
   return (
     <Screen onRefresh={reload} refreshing={loading || busy}>
       {error ? <ErrorBox message={error} onRetry={reload} /> : null}
-      <Row style={{ flexWrap: 'wrap' }}>
-        {FILTERS.map(f => (
-          <Chip key={f.key} label={f.key === 'all' ? `${f.label} ${rooms.length}` : `${f.label} ${counts[f.key] ?? 0}`} active={filter === f.key} onPress={() => setFilter(f.key)} />
-        ))}
-      </Row>
+      {data?.shift_open === false && user?.role === 'staff' ? (
+        <Card style={{ borderColor: c.warning, paddingVertical: space.xs }}>
+          <ListRow icon="clock" title="Bạn chưa mở ca" subtitle="Tiền thu khi chưa mở ca sẽ không vào đối soát" onPress={() => nav.navigate('Shift')} />
+        </Card>
+      ) : null}
+      {unpaid.length ? (
+        <Card style={{ borderColor: c.warning, paddingVertical: space.xs }}>
+          {unpaid.map(u => (
+            <ListRow
+              key={u.id}
+              icon="banknote"
+              title={u.amount_due > 0 ? `${u.room_code} chưa thu ${money(u.amount_due)}` : `${u.room_code} chưa trả lại khách ${money(u.refund_due)}`}
+              subtitle={u.customer_name ?? 'Khách'}
+              onPress={() => nav.navigate('StayDetail', { id: u.id })}
+            />
+          ))}
+        </Card>
+      ) : null}
+      <Filter options={FILTERS.map(f => ({ key: f.key, label: `${f.label} ${f.key === 'all' ? rooms.length : counts[f.key] ?? 0}` }))} value={filter} onChange={setFilter} />
       {loading && !data ? <SkeletonCards count={4} /> : null}
       {data && shown.length === 0 ? <Empty icon="door-open" text={filter === 'all' ? 'Chưa có phòng nào' : 'Không có phòng ở trạng thái này'} /> : null}
-      <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <Row style={{ flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'stretch' }}>
         {shown.map(r => (
           <RoomTile key={r.id} room={r} now={now} onPress={() => setPicked(r)} />
         ))}

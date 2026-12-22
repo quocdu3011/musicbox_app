@@ -77,25 +77,36 @@ test('phiên đang hát: phòng, còn bao nhiêu phút, món còn hiệu lực (
   expect(t.some(x => x.includes('50.000đ'))).toBe(true); // 2 × 25.000 (dòng đã hủy không cộng)
 });
 
-test('thêm món: bảng thực đơn chỉ liệt kê món đang bán; hết hàng không bấm được; thêm gọi đúng API và báo toast', async () => {
+test('gọi món: chọn nhiều món rồi gửi một lượt; món ngừng bán không hiện, hết hàng không có nút, không vượt tồn kho', async () => {
   await render();
   await press('Thêm món');
-  const t = texts();
-  expect(t).toEqual(expect.arrayContaining(['Trái cây', 'Nước suối', 'Hết hàng']));
-  expect(t).not.toContain('Món ngừng bán');
-  expect(btn('Nước suối. Hết hàng')).toBeUndefined(); // hàng hết không phải nút
-  await press('Trái cây. 90.000đ');
-  expect(api.post).toHaveBeenCalledWith('/stays/s1/items', { menu_item_id: 'm2', qty: 1 });
+  expect(texts()).toEqual(expect.arrayContaining(['Trái cây', 'Nước suối', 'Hết hàng']));
+  expect(texts()).not.toContain('Món ngừng bán');
+  expect(btn('Thêm Nước suối')).toBeUndefined();
+  expect(btn('Chọn món để thêm').props.accessibilityState.disabled).toBe(true);
+  for (let i = 0; i < 10; i++) await press('Thêm Bia Tiger');
+  expect(btn('Thêm Bia Tiger')).toBeUndefined(); // tồn kho 10
+  await press('Bớt Bia Tiger');
+  await press('Thêm Trái cây');
+  await press('Bớt Trái cây');
+  await press('Thêm Trái cây');
+  await press('Thêm 10 món · 315.000đ');
+  expect(api.post).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledWith('/stays/s1/items', { items: [{ menu_item_id: 'm1', qty: 9 }, { menu_item_id: 'm2', qty: 1 }] });
+  expect(texts()).toContain('Đã thêm 10 món');
+  expect((api.get as jest.Mock).mock.calls.filter(c => c[0] === '/stays/s1').length).toBeGreaterThanOrEqual(2);
+  await press('Thêm món');
+  expect(btn('Chọn món để thêm')).toBeDefined(); // mở lại thì giỏ trống
 });
 
-test('thêm món gọi đúng API, báo toast và tải lại', async () => {
+test('gọi món lỗi: báo ngay trong bảng và giữ nguyên món đã chọn', async () => {
+  (api.post as jest.Mock).mockRejectedValueOnce(new api.ApiError(409, 'Bia Tiger chỉ còn 1'));
   await render();
   await press('Thêm món');
-  const row = root.root.findAll(n => typeof n.props.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('Bia Tiger.') && typeof n.props.onPress === 'function')[0];
-  await act(async () => row.props.onPress());
-  expect(api.post).toHaveBeenCalledWith('/stays/s1/items', { menu_item_id: 'm1', qty: 1 });
-  expect(texts()).toContain('Đã thêm Bia Tiger');
-  expect((api.get as jest.Mock).mock.calls.filter(c => c[0] === '/stays/s1').length).toBeGreaterThanOrEqual(2);
+  await press('Thêm Bia Tiger');
+  await press('Thêm 1 món · 25.000đ');
+  expect(texts()).toContain('Bia Tiger chỉ còn 1');
+  expect(btn('Thêm 1 món · 25.000đ')).toBeDefined();
 });
 
 test('hủy món: hỏi xác nhận rồi gọi DELETE', async () => {
@@ -167,6 +178,11 @@ describe('sau check-out', () => {
     const t = texts();
     expect(t).toEqual(expect.arrayContaining(['Chờ thanh toán', 'Tiền giờ hát', 'Tổng cộng', 'Khách cần trả', 'Giảm giá (GIAM10)']));
     expect(btn('Check-out & tính tiền')).toBeUndefined();
+    const given = (v: string) => act(async () => root.root.findAllByType(TextInput)[0].props.onChangeText(v));
+    await given('500000');
+    expect(texts()).toEqual(expect.arrayContaining(['Tiền thừa trả khách', '285.000đ']));
+    await given('200000');
+    expect(texts()).toEqual(expect.arrayContaining(['Còn thiếu', '15.000đ']));
     await press('Đã nhận tiền mặt');
     expect(api.post).toHaveBeenLastCalledWith('/stays/s1/pay', { method: 'cash' });
     await press('Đã nhận chuyển khoản');
@@ -186,6 +202,9 @@ describe('sau check-out', () => {
     stay = { ...done, amount_due: 0, refund_due: 20000 };
     await render();
     expect(texts()).toContain('Hoàn lại cho khách');
+    expect(btn('Đã nhận tiền mặt')).toBeUndefined(); // đang trả lại, không phải thu
+    await press('Đã trả lại bằng tiền mặt');
+    expect(api.post).toHaveBeenLastCalledWith('/stays/s1/pay', { method: 'cash' });
   });
 });
 

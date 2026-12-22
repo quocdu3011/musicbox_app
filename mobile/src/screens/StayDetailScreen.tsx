@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation';
-import type { BillPreview, MenuItem, Room, Stay } from '../types';
+import type { BillPreview, BookingStay, MenuItem, Room, Stay } from '../types';
 import { del, get, post } from '../api';
 import {
   Badge, BottomSheet, Button, Card, Chip, Empty, ErrorBox, Field, H, IconButton, KV, ListRow, ProgressBar, Row, Screen, SkeletonCards, T,
@@ -10,9 +10,10 @@ import {
 } from '../ui';
 import { billBreakdown, fmtDateTime, fmtRemaining, money, pointsToVnd, stayProgress } from '../format';
 import { space, useTheme } from '../theme';
+import { FormSheet, intOf } from '../forms';
 
 /** Phần "Hóa đơn" sau check-out: tách tiền giờ, đồ ăn/uống, giảm giá, cọc và số phải thu/hoàn. */
-function FinalBill({ s }: { s: Stay }) {
+export function FinalBill({ s }: { s: Stay | BookingStay }) {
   const b = billBreakdown(s.total_amount, s.items_total, s.discount);
   return (
     <Card>
@@ -41,6 +42,12 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
   const menuQ = useGet<{ items: MenuItem[] }>(sheet === 'menu' ? '/menu' : null);
   const boardQ = useGet<{ rooms: Room[] }>(sheet === 'rooms' ? '/rooms/board' : null);
   const s = data?.stay;
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [given, setGiven] = useState('');
+  const menu = menuQ.data?.items.filter(m => m.active) ?? [];
+  const picked = Object.values(cart).reduce((a, n) => a + n, 0);
+  const cartTotal = menu.reduce((a, m) => a + m.price * (cart[m.id] ?? 0), 0);
+  const setQty = (itemId: string, n: number) => setCart(({ [itemId]: _old, ...rest }) => (n > 0 ? { ...rest, [itemId]: n } : rest));
 
   const act = (path: string, body?: unknown, okMsg?: string) =>
     run(async () => {
@@ -55,6 +62,9 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
     return <Screen>{loading ? <SkeletonCards count={3} /> : <Empty text="Không tìm thấy phiên hát" />}</Screen>;
   }
   const done = s.status === 'completed';
+  const due = s.amount_due ?? 0;
+  const refunding = due === 0 && !!s.refund_due;
+  const givenNum = intOf(given);
   const live = !done ? stayProgress(s.checkin_at, s.end_at, now) : null;
   const urgent = !!live?.valid && (live.overdue || live.minutesLeft <= 10);
   const lines = s.items?.filter(i => !i.voided) ?? [];
@@ -80,6 +90,7 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
         <KV k="Vào lúc" v={fmtDateTime(s.checkin_at)} />
         <KV k="Dự kiến đến" v={fmtDateTime(s.end_at)} />
         {done ? <KV k="Ra lúc" v={fmtDateTime(s.checkout_at)} /> : null}
+        {s.note ? <T>Ghi chú: {s.note}</T> : null}
       </Card>
 
       <H>Đồ ăn / uống</H>
@@ -103,7 +114,7 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
           <T muted>Chưa gọi món nào</T>
         )}
         <KV k="Tiền đồ ăn / uống" v={money(s.items_total ?? 0)} bold />
-        {!done ? <Button title="Thêm món" icon="utensils" variant="secondary" onPress={() => setSheet('menu')} /> : null}
+        {!done ? <Button title="Thêm món" icon="utensils" variant="secondary" onPress={() => { setCart({}); setSheet('menu'); }} /> : null}
       </Card>
 
       {done ? <FinalBill s={s} /> : null}
@@ -166,32 +177,52 @@ export function StayDetailScreen({ route, navigation }: NativeStackScreenProps<R
 
       {done && !s.paid ? (
         <>
-          <H>Thu tiền</H>
-          <Button title="Đã nhận tiền mặt" icon="banknote" loading={busy} onPress={() => act('pay', { method: 'cash' }, 'Đã ghi nhận thanh toán')} />
-          <Button title="Đã nhận chuyển khoản" icon="credit-card" variant="secondary" loading={busy} onPress={() => act('pay', { method: 'transfer' }, 'Đã ghi nhận thanh toán')} />
+          <H>{refunding ? 'Trả lại khách' : 'Thu tiền'}</H>
+          {refunding ? null : (
+            <Card>
+              <Field label="Khách đưa tiền mặt (để trống nếu vừa đủ)" value={given} onChangeText={setGiven} keyboardType="number-pad" />
+              {givenNum !== null && !Number.isNaN(givenNum) ? (
+                <KV k={givenNum >= due ? 'Tiền thừa trả khách' : 'Còn thiếu'} v={money(Math.abs(givenNum - due))} bold />
+              ) : null}
+            </Card>
+          )}
+          <Button title={refunding ? 'Đã trả lại bằng tiền mặt' : 'Đã nhận tiền mặt'} icon="banknote" loading={busy} onPress={() => act('pay', { method: 'cash' }, 'Đã ghi nhận thanh toán')} />
+          <Button title={refunding ? 'Đã trả lại bằng chuyển khoản' : 'Đã nhận chuyển khoản'} icon="credit-card" variant="secondary" loading={busy} onPress={() => act('pay', { method: 'transfer' }, 'Đã ghi nhận thanh toán')} />
         </>
       ) : null}
       {done && s.paid ? <Button title="Về sơ đồ phòng" variant="secondary" onPress={() => navigation.popToTop()} /> : null}
 
-      <BottomSheet visible={sheet === 'menu'} onClose={() => setSheet(null)} title="Thêm món">
+      <FormSheet
+        visible={sheet === 'menu'} title="Thêm món" onClose={() => setSheet(null)}
+        submit={picked ? `Thêm ${picked} món · ${money(cartTotal)}` : 'Chọn món để thêm'} okMsg={`Đã thêm ${picked} món`} disabled={!picked}
+        onSubmit={async () => {
+          await post(`/stays/${id}/items`, { items: Object.entries(cart).map(([menu_item_id, qty]) => ({ menu_item_id, qty })) });
+          await reload();
+        }}>
+        {menuQ.error ? <ErrorBox message={menuQ.error} onRetry={menuQ.reload} /> : null}
         {menuQ.loading && !menuQ.data ? <SkeletonCards count={2} /> : null}
-        {menuQ.data?.items.filter(m => m.active).map(m => {
-          const out = m.stock !== null && m.stock <= 0;
+        {menu.map(m => {
+          const n = cart[m.id] ?? 0;
+          const max = Math.min(99, m.stock ?? 99);
           return (
             <ListRow
               key={m.id}
               icon="utensils"
               image={m.image ?? null}
               title={m.name}
-              subtitle={out ? 'Hết hàng' : `${money(m.price)}${m.stock !== null ? ` · còn ${m.stock}` : ''}`}
-              onPress={out ? undefined : () => act('items', { menu_item_id: m.id, qty: 1 }, `Đã thêm ${m.name}`)}
-              right={out ? <Badge text="Hết" color={c.muted} /> : undefined}
+              subtitle={max <= 0 ? 'Hết hàng' : `${money(m.price)}${m.stock !== null ? ` · còn ${m.stock}` : ''}`}
+              right={max <= 0 ? <Badge text="Hết" color={c.muted} /> : (
+                <Row>
+                  {n ? <IconButton icon="minus" label={`Bớt ${m.name}`} onPress={() => setQty(m.id, n - 1)} /> : null}
+                  {n ? <T bold tabular>{n}</T> : null}
+                  {n < max ? <IconButton icon="plus" label={`Thêm ${m.name}`} onPress={() => setQty(m.id, n + 1)} /> : null}
+                </Row>
+              )}
             />
           );
         })}
-        {menuQ.data && menuQ.data.items.filter(m => m.active).length === 0 ? <Empty icon="utensils" text="Thực đơn trống" /> : null}
-        <Button title="Xong" variant="secondary" onPress={() => setSheet(null)} />
-      </BottomSheet>
+        {menuQ.data && menu.length === 0 ? <Empty icon="utensils" text="Thực đơn trống" /> : null}
+      </FormSheet>
 
       <BottomSheet visible={sheet === 'rooms'} onClose={() => setSheet(null)} title="Đổi sang phòng khác">
         <T muted variant="caption">Tiền tính theo đơn giá của phòng mới tại lúc check-out.</T>

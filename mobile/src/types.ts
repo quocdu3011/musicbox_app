@@ -26,11 +26,13 @@ export interface Room {
   price_per_hour?: number;
   available?: boolean;
   price_estimate?: number;
+  deposit_estimate?: number;
   stay_id?: string | null;
   checkin_at?: string | null;
   end_at?: string | null;
   guest_name?: string | null;
   customer_name?: string | null;
+  next_booking?: { id: string; start_at: string; customer_name: string | null } | null;
 }
 
 export type BookingStatus = 'pending' | 'confirmed' | 'checked_in' | 'completed' | 'cancelled';
@@ -53,6 +55,21 @@ export interface Booking {
   customer_name: string | null;
   customer_phone: string | null;
   created_at: string;
+}
+
+/** Phiên hát của đơn, phần khách được xem. */
+export type BookingStay = Pick<Stay, 'id' | 'status' | 'checkin_at' | 'checkout_at' | 'end_at' | 'paid' | 'total_amount' | 'discount' | 'promo_code' | 'points_used' | 'deposit_paid' | 'amount_due' | 'refund_due' | 'items_total'> & {
+  items: Pick<StayItem, 'id' | 'name' | 'unit_price' | 'qty'>[];
+};
+
+export interface BookingDetail {
+  booking: Booking;
+  payments: Payment[];
+  stay?: BookingStay | null;
+  /** Hạn đặt cọc của đơn đang giữ chỗ. */
+  pay_before?: string | null;
+  /** Đơn còn hủy được: tiền cọc đang giữ và hạn hủy để được hoàn. */
+  cancel?: { held: number; free_until: string } | null;
 }
 
 export interface Payment {
@@ -84,6 +101,7 @@ export interface Stay {
   start_at: string;
   end_at: string;
   guests: number;
+  note?: string | null;
   customer_name: string | null;
   total_amount: number | null;
   deposit_paid: number | null;

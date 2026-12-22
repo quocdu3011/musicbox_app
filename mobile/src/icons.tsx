@@ -28,6 +28,7 @@ import Music from 'lucide-react-native/icons/music';
 import Package from 'lucide-react-native/icons/package';
 import Pencil from 'lucide-react-native/icons/pencil';
 import Percent from 'lucide-react-native/icons/percent';
+import Phone from 'lucide-react-native/icons/phone';
 import Plus from 'lucide-react-native/icons/plus';
 import Receipt from 'lucide-react-native/icons/receipt';
 import ScrollText from 'lucide-react-native/icons/scroll-text';
@@ -57,7 +58,7 @@ export const ICONS = {
   'calendar-days': CalendarDays, check: Check, 'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, 'circle-alert': CircleAlert,
   'circle-check': CircleCheck, 'clipboard-list': ClipboardList, clock: Clock, 'credit-card': CreditCard,
   'door-open': DoorOpen, eye: Eye, 'eye-off': EyeOff, gift: Gift, house: House, info: Info, dashboard: LayoutDashboard, 'log-out': LogOut,
-  mic: Mic, minus: Minus, moon: Moon, music: Music, package: Package, pencil: Pencil, percent: Percent, plus: Plus, receipt: Receipt,
+  mic: Mic, minus: Minus, moon: Moon, music: Music, package: Package, pencil: Pencil, percent: Percent, phone: Phone, plus: Plus, receipt: Receipt,
   'scroll-text': ScrollText, search: Search, settings: Settings, smartphone: Smartphone, sparkles: Sparkles,
   'spray-can': SprayCan, star: Star, sun: Sun, tag: Tag, 'trending-down': TrendingDown, 'trending-up': TrendingUp, 'triangle-alert': TriangleAlert,
   user: User, users: Users, utensils: Utensils, wallet: Wallet, wrench: Wrench, x: X,

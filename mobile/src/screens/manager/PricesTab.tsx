@@ -5,7 +5,7 @@ import { del, patch, post } from '../../api';
 import { Button, Card, ErrorBox, Field, H, Row, T, confirm, useAction, useGet } from '../../ui';
 import { isValidHolidayDate, money } from '../../format';
 import { useTheme } from '../../theme';
-import { FormSheet, between, grow } from './shared';
+import { FormSheet, between, grow } from '../../forms';
 
 export function PricesTab() {
   const { c } = useTheme();

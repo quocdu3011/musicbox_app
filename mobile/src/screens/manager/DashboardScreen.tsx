@@ -7,7 +7,7 @@ import { Button, Card, Empty, ErrorBox, H, KV, ListRow, Row, Screen, SkeletonCar
 import { EXPENSE_LABEL, METHOD_LABEL, PeriodKey, dayMonth, fmtDateTime, money, percent, periodRange } from '../../format';
 import { Icon, IconName } from '../../icons';
 import { SERIES, space, useTheme } from '../../theme';
-import { PeriodPicker } from './shared';
+import { PeriodPicker } from '../../forms';
 
 interface Summary { active_stays: number; bookings_today: number }
 export interface RoomRow { room_code: string; room_type: string; stays: number; used_hours: number; billed: number; items_total: number; room_total: number }

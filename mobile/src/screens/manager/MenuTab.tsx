@@ -6,7 +6,7 @@ import { del, patch, post, put } from '../../api';
 import { Badge, Button, Card, Empty, ErrorBox, Field, H, Row, SkeletonCards, T, Thumb, useAction, useGet } from '../../ui';
 import { CATEGORY_LABEL, money, percent } from '../../format';
 import { useTheme } from '../../theme';
-import { Choice, Filter, FormSheet, between, grow, intOf, optionsOf } from './shared';
+import { Choice, Filter, FormSheet, between, grow, intOf, optionsOf } from '../../forms';
 
 const LOW = 10; // khớp LOW_STOCK của server (reports.js)
 const isLow = (m: MenuItem) => m.active && m.stock !== null && m.stock <= LOW;
